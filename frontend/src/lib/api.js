@@ -53,6 +53,23 @@ export const api = {
     const { csrfToken } = await request('/auth/csrf');
     return request(`/repositories/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/refresh`, { method: 'POST', headers: { 'x-csrf-token': csrfToken } });
   },
+  baselines: (id) => request(`/repositories/${encodeURIComponent(id)}/baselines`),
+  async createBaseline(id, input) {
+    const { csrfToken } = await request('/auth/csrf');
+    return request(`/repositories/${encodeURIComponent(id)}/baselines`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(input) });
+  },
+  async addBaselineVersion(id, baselineId, input) {
+    const { csrfToken } = await request('/auth/csrf');
+    return request(`/repositories/${encodeURIComponent(id)}/baselines/${encodeURIComponent(baselineId)}/versions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(input) });
+  },
+  async approveBaseline(id, baselineId) {
+    const { csrfToken } = await request('/auth/csrf');
+    return request(`/repositories/${encodeURIComponent(id)}/baselines/${encodeURIComponent(baselineId)}/approve`, { method: 'POST', headers: { 'x-csrf-token': csrfToken } });
+  },
+  async compareBaseline(id, baselineId, input) {
+    const { csrfToken } = await request('/auth/csrf');
+    return request(`/repositories/${encodeURIComponent(id)}/baselines/${encodeURIComponent(baselineId)}/compare`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(input) });
+  },
 };
 
 export const API_BASE_URL = API_BASE;
