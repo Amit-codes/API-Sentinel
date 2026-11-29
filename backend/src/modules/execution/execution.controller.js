@@ -6,6 +6,7 @@ import { GitHubInstallation } from '../../database/models/GitHubInstallation.js'
 import { Repository } from '../../database/models/Repository.js';
 import { HttpError } from '../../shared/HttpError.js';
 import { dispatchSentinelWorkflow, getSentinelWorkflowRun } from '../github/githubApp.service.js';
+import { createRunNotification, getOrCreateWorkspaceSettings, releaseMonthlyTestRun, reserveMonthlyTestRun } from '../settings/settings.service.js';
 
 const startSchema = z.object({ baseAnalysisId: z.string().regex(/^[a-f\d]{24}$/i), headAnalysisId: z.string().regex(/^[a-f\d]{24}$/i) });
 
@@ -37,7 +38,16 @@ export async function startExecutionRun(req, res) {
   if (head.project?.jestDetected && head.project?.vitestDetected && !head.project?.testFramework) throw new HttpError(400, 'TEST_FRAMEWORK_AMBIGUOUS', 'Both Jest and Vitest were detected. Set the package.json test script to the framework you want to run, then analyze this commit again.');
   if (head.project?.packageManager !== 'npm') throw new HttpError(400, 'NPM_LOCKFILE_REQUIRED', 'The Phase 5 workflow currently requires package-lock.json or npm-shrinkwrap.json.');
 
-  const run = await ExecutionRun.create({ repositoryId: repository._id, ownerUserId: req.session.userId, baseAnalysisId: base._id, headAnalysisId: head._id, commitSha: head.commitSha, commitRef: head.commitRef, testFramework: framework, configSnapshot: { runtime: 'node20', installCommand: 'npm ci', testCommand: framework === 'vitest' ? 'npx --no-install vitest run' : 'npx --no-install jest --runInBand' } });
+  const settings = await getOrCreateWorkspaceSettings(req.session.userId);
+  if (!settings.executionEnabled) throw new HttpError(403, 'EXECUTION_DISABLED', 'Test runs are paused in Settings. Enable execution before starting a run.');
+  const usage = await reserveMonthlyTestRun(req.session.userId, settings.monthlyTestRunLimit);
+  let run;
+  try {
+    run = await ExecutionRun.create({ repositoryId: repository._id, ownerUserId: req.session.userId, baseAnalysisId: base._id, headAnalysisId: head._id, commitSha: head.commitSha, commitRef: head.commitRef, testFramework: framework, configSnapshot: { runtime: 'node20', installCommand: 'npm ci', testCommand: framework === 'vitest' ? 'npx --no-install vitest run' : 'npx --no-install jest --runInBand' } });
+  } catch (error) {
+    await releaseMonthlyTestRun(req.session.userId, usage.monthKey);
+    throw error;
+  }
   try {
     await dispatchSentinelWorkflow(repository.installationId, repository.ownerLogin, repository.name, repository.defaultBranch, run._id, head.commitSha, framework, head.project?.packageDirectory || '.');
     run.status = 'queued';
@@ -47,6 +57,7 @@ export async function startExecutionRun(req, res) {
     run.status = 'dispatch_failed';
     run.errorCode = error.code || 'WORKFLOW_DISPATCH_FAILED';
     await run.save();
+    await createRunNotification(run, repository, 'dispatch_failed');
     throw error;
   }
 }
@@ -63,6 +74,7 @@ export async function refreshExecutionRun(req, res) {
   const run = await ExecutionRun.findOne({ _id: req.params.runId, repositoryId: repository._id, ownerUserId: req.session.userId });
   if (!run) throw new HttpError(404, 'RUN_NOT_FOUND', 'The execution run was not found.');
   if (['queued', 'in_progress'].includes(run.status)) {
+    const previousStatus = run.status;
     const remote = await getSentinelWorkflowRun(repository.installationId, repository.ownerLogin, repository.name, run._id);
     if (remote) {
       run.workflowRunId = remote.id; run.workflowUrl = remote.htmlUrl; run.startedAt = remote.startedAt ? new Date(remote.startedAt) : null;
@@ -71,6 +83,7 @@ export async function refreshExecutionRun(req, res) {
         run.conclusion = remote.conclusion; run.completedAt = remote.completedAt ? new Date(remote.completedAt) : new Date();
       } else run.status = remote.status === 'in_progress' ? 'in_progress' : 'queued';
       await run.save();
+      if (['completed', 'failed'].includes(run.status) && run.status !== previousStatus) await createRunNotification(run, repository, run.status);
     }
   }
   return res.json({ data: { run: shape(run) } });

@@ -13,6 +13,7 @@ import { githubRouter, repositoryRouter } from './modules/github/github.routes.j
 import { usersRouter } from './modules/users/users.routes.js';
 import { webhookRouter } from './modules/webhooks/webhook.routes.js';
 import { baselineRouter } from './modules/baselines/baselines.routes.js';
+import { settingsRouter } from './modules/settings/settings.routes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 export function createApp() {
@@ -47,6 +48,7 @@ export function createApp() {
   app.use('/api/v1/repositories', rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false }), repositoryRouter);
   app.use('/api/v1/repositories/:id/baselines', baselineRouter);
   app.use('/api/v1/users', usersRouter);
+  app.use('/api/v1/settings', settingsRouter);
   app.use(notFound);
   app.use(errorHandler);
   return app;

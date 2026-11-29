@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bookmark, Check, ChevronDown,
+  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bell, Bookmark, Check, ChevronDown,
   CircleAlert, CircleHelp, FileText, GitBranch, GitFork, Github, LayoutDashboard,
   LogOut, Moon, Play, RefreshCw, Settings, Shield, ShieldCheck, Sparkles, Sun,
   Workflow,
@@ -444,7 +444,78 @@ function ReportsPage() {
 }
 
 function SettingsPage({ user, onLogout, loggingOut, theme, onSetTheme }) {
-  return <div className="settings-grid"><section className="panel"><div className="section-heading"><div><h2>Account</h2><p>Your authenticated GitHub identity.</p></div><Github size={18} className="panel-icon" /></div><dl className="settings-list"><div><dt>GitHub user</dt><dd>@{user.username}</dd></div><div><dt>Display name</dt><dd>{user.displayName || 'Not provided'}</dd></div><div><dt>Repository access</dt><dd>Only repositories authorized for API Sentinel</dd></div></dl><button className="button button-secondary" onClick={onLogout} disabled={loggingOut}><LogOut size={15} />{loggingOut ? 'Signing out…' : 'Log out'}</button></section><section className="panel"><div className="section-heading"><div><h2>Appearance</h2><p>Choose the color theme used throughout the workspace.</p></div><Sun size={18} className="panel-icon" /></div><div className="theme-options"><button className={theme === 'light' ? 'theme-option active' : 'theme-option'} onClick={() => onSetTheme('light')}><Sun size={18} /><span><b>Light</b><small>Bright canvas and white panels</small></span>{theme === 'light' && <Check size={16} />}</button><button className={theme === 'dark' ? 'theme-option active' : 'theme-option'} onClick={() => onSetTheme('dark')}><Moon size={18} /><span><b>Dark</b><small>Dim canvas and dark panels</small></span>{theme === 'dark' && <Check size={16} />}</button></div></section><section className="panel planned-setting"><div><h2>Execution policy</h2><p>Test-run policies become available with Phase 5.</p></div><StatusPill>Planned</StatusPill></section><section className="panel planned-setting"><div><h2>Notifications and usage limits</h2><p>Workspace notification preferences and usage controls will be added with execution and reporting.</p></div><StatusPill>Planned</StatusPill></section></div>;
+  const [data, setData] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busyNotification, setBusyNotification] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.workspaceSettings().then((result) => {
+      if (active) { setData(result); setDraft(result.settings); }
+    }).catch((loadError) => { if (active) setError(loadError.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function saveSettings(event) {
+    event.preventDefault();
+    setSaving(true); setError(''); setNotice('');
+    try {
+      const { settings } = await api.updateWorkspaceSettings(draft);
+      setDraft(settings);
+      setData((current) => ({ ...current, settings, usage: { ...current.usage, limit: settings.monthlyTestRunLimit, remaining: Math.max(0, settings.monthlyTestRunLimit - current.usage.testRunRequests) } }));
+      setNotice('Settings saved.');
+    } catch (saveError) { setError(saveError.message); }
+    finally { setSaving(false); }
+  }
+
+  async function markRead(notificationId) {
+    setBusyNotification(notificationId); setError('');
+    try {
+      const { notification } = await api.markNotificationRead(notificationId);
+      setData((current) => ({ ...current, notifications: current.notifications.map((item) => item.id === notificationId ? notification : item), unreadCount: Math.max(0, current.unreadCount - 1) }));
+    } catch (readError) { setError(readError.message); }
+    finally { setBusyNotification(''); }
+  }
+
+  async function markAllRead() {
+    setBusyNotification('all'); setError('');
+    try {
+      await api.markAllNotificationsRead();
+      setData((current) => ({ ...current, notifications: current.notifications.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })), unreadCount: 0 }));
+    } catch (readError) { setError(readError.message); }
+    finally { setBusyNotification(''); }
+  }
+
+  return <div className="settings-grid">
+    <section className="panel"><div className="section-heading"><div><h2>Account</h2><p>Your authenticated GitHub identity.</p></div><Github size={18} className="panel-icon" /></div><dl className="settings-list"><div><dt>GitHub user</dt><dd>@{user.username}</dd></div><div><dt>Display name</dt><dd>{user.displayName || 'Not provided'}</dd></div><div><dt>Repository access</dt><dd>Only repositories authorized for API Sentinel</dd></div></dl><button className="button button-secondary" onClick={onLogout} disabled={loggingOut}><LogOut size={15} />{loggingOut ? 'Signing out…' : 'Log out'}</button></section>
+    <section className="panel"><div className="section-heading"><div><h2>Appearance</h2><p>Choose the color theme used throughout the workspace.</p></div><Sun size={18} className="panel-icon" /></div><div className="theme-options"><button className={theme === 'light' ? 'theme-option active' : 'theme-option'} onClick={() => onSetTheme('light')}><Sun size={18} /><span><b>Light</b><small>Bright canvas and white panels</small></span>{theme === 'light' && <Check size={16} />}</button><button className={theme === 'dark' ? 'theme-option active' : 'theme-option'} onClick={() => onSetTheme('dark')}><Moon size={18} /><span><b>Dark</b><small>Dim canvas and dark panels</small></span>{theme === 'dark' && <Check size={16} />}</button></div></section>
+    {error && <div className="inline-alert settings-message" role="alert">{error}</div>}
+    {notice && <div className="inline-success settings-message" role="status">{notice}</div>}
+    {loading || !draft ? <section className="panel"><div className="loading-row"><span className="spinner" />Loading workspace settings…</div></section> : <>
+      <section className="panel"><div className="section-heading"><div><h2>Execution policy</h2><p>Control test-run dispatches and the monthly workspace allowance.</p></div><Activity size={18} className="panel-icon" /></div>
+        <form className="settings-form" onSubmit={saveSettings}>
+          <label className="settings-toggle"><span><b>Allow test runs</b><small>When paused, new runs cannot be dispatched. Existing runs can still be refreshed.</small></span><input type="checkbox" checked={draft.executionEnabled} onChange={(event) => setDraft({ ...draft, executionEnabled: event.target.checked })} /></label>
+          <button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
+        </form>
+      </section>
+      <section className="panel"><div className="section-heading"><div><h2>Notifications and usage</h2><p>In-app alerts are saved when a run reaches a terminal state and is refreshed.</p></div><Bell size={18} className="panel-icon" /></div>
+        <form className="settings-form" onSubmit={saveSettings}>
+          <label className="settings-field"><span>Monthly test-run request limit</span><input type="number" min="1" max="1000" step="1" required value={draft.monthlyTestRunLimit} onChange={(event) => setDraft({ ...draft, monthlyTestRunLimit: Number(event.target.value) })} /><small>Counts accepted run requests, including requests that fail to dispatch. Resets on the first day of each UTC month.</small></label>
+          <div className="usage-meter"><div><b>{data.usage.testRunRequests} of {data.usage.limit} requests used</b><span>{data.usage.remaining} remaining · resets {new Date(data.usage.resetAt).toLocaleDateString()}</span></div><progress max={Math.max(data.usage.limit, 1)} value={Math.min(data.usage.testRunRequests, data.usage.limit)} /></div>
+          <label className="settings-toggle"><span><b>Successful runs</b><small>Notify when the full test suite passes.</small></span><input type="checkbox" checked={draft.notifications.runSucceeded} onChange={(event) => setDraft({ ...draft, notifications: { ...draft.notifications, runSucceeded: event.target.checked } })} /></label>
+          <label className="settings-toggle"><span><b>Failed runs</b><small>Notify when a run fails or cannot be dispatched.</small></span><input type="checkbox" checked={draft.notifications.runFailed} onChange={(event) => setDraft({ ...draft, notifications: { ...draft.notifications, runFailed: event.target.checked } })} /></label>
+          <button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
+        </form>
+        <div className="notification-heading"><div><h3>Recent notifications {data.unreadCount > 0 && <span className="notification-count">{data.unreadCount} unread</span>}</h3><p>Showing the latest {data.notifications.length} notifications.</p></div>{data.unreadCount > 0 && <button className="button button-secondary" onClick={markAllRead} disabled={busyNotification !== ''}>{busyNotification === 'all' ? 'Updating…' : 'Mark all read'}</button>}</div>
+        {data.notifications.length ? <div className="notification-list">{data.notifications.map((item) => <article className={`notification-item ${item.readAt ? '' : 'unread'}`} key={item.id}><div><b>{item.title}</b><p>{item.repositoryName} · {item.message}</p><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>{item.workflowUrl && <a href={item.workflowUrl} target="_blank" rel="noreferrer">Open GitHub Actions</a>}</div>{!item.readAt && <button className="button button-secondary" onClick={() => markRead(item.id)} disabled={busyNotification !== ''}>{busyNotification === item.id ? 'Updating…' : 'Mark read'}</button>}</article>)}</div> : <div className="empty-inline">No run notifications yet. They will appear here after an enabled notification preference matches a refreshed run.</div>}
+      </section>
+    </>}
+  </div>;
 }
 
 function Dashboard({ user, onLogout, notice, theme, onToggleTheme, onSetTheme }) {

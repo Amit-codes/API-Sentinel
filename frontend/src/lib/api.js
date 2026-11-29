@@ -55,6 +55,19 @@ export const api = {
     return request(`/repositories/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/refresh`, { method: 'POST', headers: { 'x-csrf-token': csrfToken } });
   },
   baselines: (id) => request(`/repositories/${encodeURIComponent(id)}/baselines`),
+  workspaceSettings: () => request('/settings'),
+  async updateWorkspaceSettings(input) {
+    const { csrfToken } = await request('/auth/csrf');
+    return request('/settings', { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(input) });
+  },
+  async markNotificationRead(id) {
+    const { csrfToken } = await request('/auth/csrf');
+    return request(`/settings/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH', headers: { 'x-csrf-token': csrfToken } });
+  },
+  async markAllNotificationsRead() {
+    const { csrfToken } = await request('/auth/csrf');
+    return request('/settings/notifications/read-all', { method: 'POST', headers: { 'x-csrf-token': csrfToken } });
+  },
   async createBaseline(id, input) {
     const { csrfToken } = await request('/auth/csrf');
     return request(`/repositories/${encodeURIComponent(id)}/baselines`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(input) });
