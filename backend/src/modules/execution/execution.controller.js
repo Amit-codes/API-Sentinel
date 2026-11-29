@@ -34,9 +34,9 @@ export async function startExecutionRun(req, res) {
   if (!base || !head) throw new HttpError(404, 'ANALYSIS_NOT_FOUND', 'One or both commit analyses were not found for this repository.');
   if (base.commitSha === head.commitSha) throw new HttpError(400, 'ANALYSIS_COMPARISON_INVALID', 'The selected analyses point to the same commit.');
   const framework = head.project?.testFramework || (head.project?.vitestDetected ? 'vitest' : head.project?.jestDetected ? 'jest' : null);
-  if (!framework) throw new HttpError(400, 'TEST_FRAMEWORK_NOT_DETECTED', 'Phase 5 supports Jest or Vitest projects. Add one as a dependency, then analyze this commit again.');
+  if (!framework) throw new HttpError(400, 'TEST_FRAMEWORK_NOT_DETECTED', 'Test runs support Jest or Vitest projects. Add one as a dependency, then analyze this commit again.');
   if (head.project?.jestDetected && head.project?.vitestDetected && !head.project?.testFramework) throw new HttpError(400, 'TEST_FRAMEWORK_AMBIGUOUS', 'Both Jest and Vitest were detected. Set the package.json test script to the framework you want to run, then analyze this commit again.');
-  if (head.project?.packageManager !== 'npm') throw new HttpError(400, 'NPM_LOCKFILE_REQUIRED', 'The Phase 5 workflow currently requires package-lock.json or npm-shrinkwrap.json.');
+  if (head.project?.packageManager !== 'npm') throw new HttpError(400, 'NPM_LOCKFILE_REQUIRED', 'The workflow currently requires package-lock.json or npm-shrinkwrap.json.');
 
   const settings = await getOrCreateWorkspaceSettings(req.session.userId);
   if (!settings.executionEnabled) throw new HttpError(403, 'EXECUTION_DISABLED', 'Test runs are paused in Settings. Enable execution before starting a run.');
