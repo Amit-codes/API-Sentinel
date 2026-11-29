@@ -14,7 +14,7 @@ The route requires authentication and an active GitHub App installation. GitHub'
 
 ## Evidence reports
 
-The Reports page generates an on-demand Markdown report from two saved analyses, the Phase 4 live impact comparison, execution runs pinned to the selected head SHA, and Phase 6 response comparisons pinned to that same SHA. It includes affected endpoints, related test mappings, confidence and warnings, run status and Actions links, behavior comparison outcomes, and approved baseline summaries. Only approved baselines are listed; response bodies are never included.
+The Reports page generates an on-demand Markdown report from two saved analyses, the Phase 4 live impact comparison, execution runs pinned to the selected head SHA, and Phase 6 response comparisons pinned to that same SHA. It includes changed file paths and line counts, affected endpoints, related test mappings, confidence and warnings, run status and Actions links, behavior comparison outcomes, and approved baseline summaries. Only approved baselines are listed; response bodies are never included.
 
 Reports are generated in the browser and downloaded locally. They are not persisted as a new record. A report requires two saved, distinct commit analyses and uses the same owner-scoped APIs and checks as Impact Analysis, Test Runs, and Baselines. If execution or behavior evidence is absent for the head commit, the report says so explicitly. A behavior change remains an observation, and test failures are reported separately.
 

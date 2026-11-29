@@ -16,6 +16,7 @@ The current increment classifies workflow steps, not individual test assertions 
 
 - [ ] Report generation requires two saved analyses of distinct commits in the selected connected repository.
 - [ ] The report includes exact base and head SHAs and the live impact comparison derived from those analyses.
+- [ ] The report lists the changed source paths and line counts from GitHub's commit comparison.
 - [ ] Execution runs and behavior comparisons are included only when pinned to the selected head SHA.
 - [ ] A report includes affected endpoints, related tests, mapping confidence and impact warnings.
 - [ ] Missing run or behavior evidence is clearly labeled; the report does not fabricate results.

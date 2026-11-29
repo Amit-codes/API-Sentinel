@@ -8,6 +8,7 @@ describe('evidence report markdown', () => {
       base: { commitSha: 'a'.repeat(40), commitRef: 'main' },
       head: { commitSha: 'b'.repeat(40), commitRef: 'feature' },
       summary: { changedFiles: 2, affectedEndpoints: 1, relatedTests: 1, confidence: 'medium', fullSuiteRecommended: true },
+      changedFiles: [{ path: 'src/health.js', status: 'modified', additions: 1, deletions: 1 }],
       endpoints: [{ method: 'GET', path: '/api/v1/health', state: 'affected', confidence: 'medium' }],
       tests: [{ path: 'tests/health.test.js', reason: 'Maps to an affected endpoint', confidence: 'high' }],
       warnings: ['Run the full suite.'],
@@ -25,6 +26,7 @@ describe('evidence report markdown', () => {
     expect(markdown).toContain('## Test execution');
     expect(markdown).toContain('## Behavior comparisons');
     expect(markdown).toContain('## Approved baselines');
+    expect(markdown).toContain('`src/health.js` (+1/-1)');
   });
 
   it('keeps test failures separate from observed behavior changes and escapes table delimiters', () => {
