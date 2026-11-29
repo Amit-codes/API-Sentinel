@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bell, Bookmark, Check, ChevronDown,
   CircleAlert, CircleHelp, FileText, GitBranch, GitFork, Github, LayoutDashboard,
@@ -29,7 +29,93 @@ function ThemeToggle({ theme, onToggle, compact = false }) {
   return <button className={`theme-toggle ${compact ? 'theme-toggle-compact' : ''}`} onClick={onToggle} aria-label={`Switch to ${nextTheme} mode`} title={`Switch to ${nextTheme} mode`}><Icon size={16} /><span>{compact ? '' : `${nextTheme[0].toUpperCase()}${nextTheme.slice(1)} mode`}</span></button>;
 }
 
-function PageHeader({ page, theme, onToggleTheme, action }) {
+function NotificationCenter({ onOpenSettings }) {
+  const [data, setData] = useState({ notifications: [], unreadCount: 0 });
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const containerRef = useRef(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const result = await api.workspaceSettings();
+      setData({ notifications: result.notifications || [], unreadCount: result.unreadCount || 0 });
+      setError('');
+    } catch (refreshError) {
+      setError(refreshError.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function dismiss(event) {
+      if (event.type === 'keydown' && event.key === 'Escape') setOpen(false);
+      if (event.type === 'pointerdown' && !containerRef.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', dismiss);
+    };
+  }, [open]);
+
+  async function markRead(notificationId) {
+    setBusy(notificationId);
+    try {
+      const { notification } = await api.markNotificationRead(notificationId);
+      setData((current) => ({
+        ...current,
+        notifications: current.notifications.map((item) => item.id === notificationId ? notification : item),
+        unreadCount: Math.max(0, current.unreadCount - 1),
+      }));
+      setError('');
+    } catch (markError) { setError(markError.message); }
+    finally { setBusy(''); }
+  }
+
+  async function markAllRead() {
+    setBusy('all');
+    try {
+      await api.markAllNotificationsRead();
+      setData((current) => ({
+        ...current,
+        notifications: current.notifications.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })),
+        unreadCount: 0,
+      }));
+      setError('');
+    } catch (markError) { setError(markError.message); }
+    finally { setBusy(''); }
+  }
+
+  const latest = data.notifications.slice(0, 6);
+  return <div className="notification-center" ref={containerRef}>
+    <button className="notification-trigger" type="button" aria-label={data.unreadCount ? `Notifications, ${data.unreadCount} unread` : 'Notifications'} aria-expanded={open} aria-haspopup="dialog" onClick={() => { setOpen((value) => !value); if (!open) refresh(); }}>
+      <Bell size={17} />{data.unreadCount > 0 && <span className="notification-trigger-count">{data.unreadCount > 99 ? '99+' : data.unreadCount}</span>}
+    </button>
+    {open && <section className="notification-popover" role="dialog" aria-label="Notifications">
+      <div className="notification-popover-heading"><div><h2>Notifications</h2><p>{data.unreadCount ? `${data.unreadCount} unread` : 'You’re all caught up'}</p></div><div className="notification-popover-actions">{data.unreadCount > 0 && <button type="button" className="notification-text-button" onClick={markAllRead} disabled={busy !== ''}>{busy === 'all' ? 'Updating…' : 'Mark all read'}</button>}<button type="button" className="notification-close" aria-label="Close notifications" onClick={() => setOpen(false)}>×</button></div></div>
+      {error && <div className="notification-popover-error" role="alert">{error}</div>}
+      {loading ? <div className="notification-popover-empty"><span className="spinner" />Loading notifications…</div> : latest.length ? <div className="notification-popover-list">{latest.map((item) => <article className={`notification-popover-item ${item.readAt ? '' : 'unread'}`} key={item.id}>
+        <div className={`notification-status-mark ${item.type === 'run_succeeded' ? 'success' : 'failure'}`}>{item.type === 'run_succeeded' ? <Check size={13} /> : <CircleAlert size={13} />}</div>
+        <div className="notification-popover-copy"><div className="notification-popover-title-row"><b>{item.title}</b>{!item.readAt && <span className="notification-unread-dot" aria-label="Unread" />}</div><p>{item.repositoryName} · {item.message}</p><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>{item.workflowUrl && <a href={item.workflowUrl} target="_blank" rel="noreferrer">Open GitHub Actions <ArrowUpRight size={11} /></a>}</div>
+        {!item.readAt && <button type="button" className="notification-mark-button" aria-label={`Mark ${item.title} as read`} title="Mark as read" disabled={busy !== ''} onClick={() => markRead(item.id)}>{busy === item.id ? '…' : <Check size={14} />}</button>}
+      </article>)}</div> : <div className="notification-popover-empty">{error ? 'Notifications could not be loaded.' : 'Run notifications will appear here when enabled in Settings.'}</div>}
+      <button type="button" className="notification-settings-link" onClick={() => { setOpen(false); onOpenSettings(); }}>Notification settings <ArrowRight size={13} /></button>
+    </section>}
+  </div>;
+}
+
+function PageHeader({ page, theme, onToggleTheme, action, onOpenSettings }) {
   const current = pages.find((item) => item.id === page) || pages[0];
   const descriptions = {
     overview: 'Your connected repositories and latest analysis at a glance.',
@@ -41,7 +127,7 @@ function PageHeader({ page, theme, onToggleTheme, action }) {
     baselines: 'Approved response baselines, versions, and behavior comparisons.',
     settings: 'Account, appearance and workspace preferences.',
   };
-  return <header className="page-header"><div><div className="page-eyebrow">API SENTINEL <span>/</span> WORKSPACE</div><h1>{current.label}</h1><p>{descriptions[page] || descriptions.overview}</p></div><div className="page-header-actions">{action}<ThemeToggle theme={theme} onToggle={onToggleTheme} compact /></div></header>;
+  return <header className="page-header"><div><div className="page-eyebrow">API SENTINEL <span>/</span> WORKSPACE</div><h1>{current.label}</h1><p>{descriptions[page] || descriptions.overview}</p></div><div className="page-header-actions">{action}<NotificationCenter onOpenSettings={onOpenSettings} /><ThemeToggle theme={theme} onToggle={onToggleTheme} compact /></div></header>;
 }
 
 function SignIn({ error, theme, onToggleTheme }) {
@@ -530,8 +616,7 @@ function Dashboard({ user, onLogout, notice, theme, onToggleTheme, onSetTheme })
   }
   let action = null;
   if (page === 'repositories') action = <button className="button button-primary" onClick={() => window.location.assign(`${API_BASE_URL}/api/v1/github/app/install`)}><Github size={16} />Connect repository</button>;
-  return <div className="app-shell" data-theme={theme}><aside className="sidebar"><Brand /><div className="sidebar-section-label">WORKSPACE</div><nav className="side-navigation" aria-label="Main navigation">{pages.map(({ id, label, icon: Icon }) => <button key={id} className={`side-nav ${page === id ? 'active' : ''}`} onClick={() => changePage(id)} aria-current={page === id ? 'page' : undefined}><Icon size={19} strokeWidth={1.9} /><span>{label}</span></button>)}</nav><div className="sidebar-bottom"><a className="side-nav support-link" href="https://github.com" target="_blank" rel="noreferrer"><CircleHelp size={18} /><span>GitHub support</span><ArrowUpRight size={13} /></a><div className="sidebar-profile"><span className="avatar-initial">{user.username.slice(0, 1).toUpperCase()}</span><span className="sidebar-profile-copy"><b>{user.displayName || user.username}</b><small>@{user.username} · GitHub</small></span><button className="profile-logout" onClick={logout} disabled={loggingOut} aria-label="Log out" title="Log out"><LogOut size={16} /></button></div>{logoutError && <p className="sidebar-error" role="alert">{logoutError}</p>}</div></aside><main className="main-area"><div className="content-shell"><PageHeader page={page} theme={theme} onToggleTheme={onToggleTheme} action={action} onOpenSettings={() => changePage('settings')} />{notice === 'connected' && <div className="inline-success notice-banner"><Check size={16} /> GitHub App installation connected. Choose repositories to add them to this workspace.</div>}{notice === 'error' && <div className="inline-alert notice-banner">The GitHub App installation could not be linked. Start the installation again from Repositories.</div>}{page === 'overview' ? <Overview onOpenRepositories={() => changePage('repositories')} /> : page === 'repositories' ? <RepositoryManager /> : page === 'impact' ? <ImpactPage /> : page === 'settings' ? <SettingsPage user={user} onLogout={logout} loggingOut={loggingOut} theme={theme} onSetTheme={onSetTheme} /> : <PlannedPage page={page} />}<footer className="workspace-footer"><span>API Sentinel <i>·</i> Workspace</span><span>Source-grounded results only</span></footer></div></main></div>;
-}
+  return <div className="app-shell" data-theme={theme}><aside className="sidebar"><Brand /><div className="sidebar-section-label">WORKSPACE</div><nav className="side-navigation" aria-label="Main navigation">{pages.map(({ id, label, icon: Icon }) => <button key={id} className={`side-nav ${page === id ? 'active' : ''}`} onClick={() => changePage(id)} aria-current={page === id ? 'page' : undefined}><Icon size={19} strokeWidth={1.9} /><span>{label}</span></button>)}</nav><div className="sidebar-bottom"><a className="side-nav support-link" href="https://github.com" target="_blank" rel="noreferrer"><CircleHelp size={18} /><span>GitHub support</span><ArrowUpRight size={13} /></a><div className="sidebar-profile"><span className="avatar-initial">{user.username.slice(0, 1).toUpperCase()}</span><span className="sidebar-profile-copy"><b>{user.displayName || user.username}</b><small>@{user.username} · GitHub</small></span><button className="profile-logout" onClick={logout} disabled={loggingOut} aria-label="Log out" title="Log out"><LogOut size={16} /></button></div>{logoutError && <p className="sidebar-error" role="alert">{logoutError}</p>}</div></aside><main className="main-area"><div className="content-shell"><PageHeader page={page} theme={theme} onToggleTheme={onToggleTheme} action={action} onOpenSettings={() => changePage('settings')} />{notice === 'connected' && <div className="inline-success notice-banner"><Check size={16} /> GitHub App installation connected. Choose repositories to add them to this workspace.</div>}{notice === 'error' && <div className="inline-alert notice-banner">The GitHub App installation could not be linked. Start the installation again from Repositories.</div>}{page === 'overview' ? <Overview onOpenRepositories={() => changePage('repositories')} /> : page === 'repositories' ? <RepositoryManager /> : page === 'impact' ? <ImpactPage /> : page === 'settings' ? <SettingsPage user={user} onLogout={logout} loggingOut={loggingOut} theme={theme} onSetTheme={onSetTheme} /> : <PlannedPage page={page} />}<footer className="workspace-footer"><span>API Sentinel <i>·</i> Workspace</span><span>Source-grounded results only</span></footer></div></main></div>;}
 
 export default function App() {
   const [state, setState] = useState({ status: 'loading', user: null, error: '' });
