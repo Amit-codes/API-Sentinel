@@ -6,6 +6,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { api, API_BASE_URL } from './lib/api.js';
+import { createEvidenceReportMarkdown } from './lib/report.js';
 
 const pages = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, phase: 3 },
@@ -261,7 +262,7 @@ const upcoming = {
   'test-runs': { phase: 5, title: 'Test execution', text: 'Runs execute on temporary GitHub-hosted runners at the exact analyzed commit. API Sentinel credentials are never sent to repository code.' },
   regressions: { phase: 6, title: 'Observed behavior comparisons', text: 'Compare a supplied endpoint response with the active developer-approved baseline. Test failures alone are never classified as regressions.' },
   failures: { phase: 7, title: 'Failure insights', text: 'Related failed workflow steps are grouped using GitHub Actions job metadata. A failed suite is not automatically an API behavior regression.' },
-  reports: { phase: 7, title: 'Evidence reports are planned', text: 'Reports will summarize real commit, impact, execution and regression evidence as those capabilities are implemented.' },
+  reports: { phase: 7, title: 'Evidence reports', text: 'Generate a report from saved commit analyses, an impact comparison, test runs, and recorded behavior comparisons.' },
   baselines: { phase: 6, title: 'Approved response baselines', text: 'Create draft snapshots, approve versions, and compare later observed responses at saved analyzed commits.' },
 };
 
@@ -352,6 +353,7 @@ function PlannedPage({ page }) {
   const details = upcoming[page];
   if (page === 'test-runs') return <TestRunsPage />;
   if (page === 'failures') return <FailureInsightsPage />;
+  if (page === 'reports') return <ReportsPage />;
   if (page === 'baselines' || page === 'regressions') return <BaselinesPage />;
   return <div className="page-stack"><section className="panel planned-banner"><div className="planned-icon"><Workflow size={22} /></div><div><span className="panel-kicker">PLANNED CAPABILITY · PHASE {details.phase}</span><h2>{details.title}</h2><p>{details.text}</p><StatusPill tone="neutral">Not active yet</StatusPill></div></section><div className="planned-grid"><section className="panel"><span className="panel-kicker">CURRENT INPUT</span><h3>Repository analysis</h3><p>Connect a repository and inspect a real commit from the Repositories page. That analysis is persisted and can be reviewed now.</p></section><section className="panel"><span className="panel-kicker">PHASE GATE</span><h3>Available after implementation</h3><p>This page will use saved project data when its phase is built and manually accepted. There are no illustrative run records here.</p></section></div></div>;
 }
@@ -365,6 +367,79 @@ function FailureInsightsPage() {
   useEffect(() => { api.repositories().then(({ repositories: items }) => { setRepositories(items); setRepositoryId(items[0]?.id || ''); }).catch((e) => setError(e.message)).finally(() => setLoading(false)); }, []);
   useEffect(() => { if (!repositoryId) { setData({ groups: [], analyzedRunCount: 0 }); return; } api.failures(repositoryId).then(setData).catch((e) => setError(e.message)); }, [repositoryId]);
   return <div className="page-stack"><section className="panel"><div className="section-heading"><div><h2>Failure groups</h2><p>Grouped from failed runs using GitHub Actions job and step conclusions.</p></div></div>{error && <div className="inline-alert" role="alert">{error}</div>}{loading ? <div className="loading-row"><span className="spinner" />Loading repositories…</div> : repositories.length ? <label className="impact-form"><span>Repository</span><select value={repositoryId} onChange={(e) => setRepositoryId(e.target.value)}>{repositories.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}</select></label> : <div className="empty-inline">Connect a GitHub repository to inspect execution failures.</div>}{data.groups.length ? data.groups.map((group) => <article className="impact-result" key={group.id}><div className="endpoint-main"><StatusPill tone="danger">{group.count} run{group.count === 1 ? '' : 's'}</StatusPill><strong>{group.label}</strong></div>{group.runs.map((run) => <p key={run.id}><code>{run.commitSha.slice(0, 8)}</code> · {run.testFramework || 'test'} · {run.failedSteps.length ? `Failed step: ${run.failedSteps.join(', ')}` : 'Step details unavailable'} · {run.workflowUrl && <a href={run.workflowUrl} target="_blank" rel="noreferrer">Open Actions</a>}</p>)}</article>) : !loading && repositoryId && <div className="empty-inline">No failed execution runs in the latest 50 runs.</div>}<p className="muted-copy">Reviewed {data.analyzedRunCount} failed runs. {data.evidence || 'No test output or repository artifacts are stored.'} A test failure alone is not classified as an API behavior regression.</p></section></div>;
+}
+
+function ReportsPage() {
+  const [repositories, setRepositories] = useState([]);
+  const [repositoryId, setRepositoryId] = useState('');
+  const [analyses, setAnalyses] = useState([]);
+  const [baseId, setBaseId] = useState('');
+  const [headId, setHeadId] = useState('');
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingAnalyses, setLoadingAnalyses] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => { api.repositories().then(({ repositories: items }) => { setRepositories(items); setRepositoryId(items[0]?.id || ''); }).catch((e) => setError(e.message)).finally(() => setLoading(false)); }, []);
+  useEffect(() => {
+    if (!repositoryId) { setAnalyses([]); setBaseId(''); setHeadId(''); setReport(null); return undefined; }
+    let active = true;
+    setLoadingAnalyses(true); setError(''); setReport(null);
+    api.analyses(repositoryId).then(({ analyses: items }) => {
+      if (!active) return;
+      setAnalyses(items); setHeadId(items[0]?.id || ''); setBaseId(items[1]?.id || '');
+    }).catch((e) => { if (active) setError(e.message); }).finally(() => { if (active) setLoadingAnalyses(false); });
+    return () => { active = false; };
+  }, [repositoryId]);
+
+  async function generateReport() {
+    if (!repositoryId || !baseId || !headId || baseId === headId) return;
+    setGenerating(true); setError(''); setReport(null);
+    try {
+      const [impactResult, runResult, baselineResult] = await Promise.all([api.compareImpact(repositoryId, baseId, headId), api.runs(repositoryId), api.baselines(repositoryId)]);
+      const impact = impactResult.impact;
+      const reportRuns = runResult.runs.filter((item) => item.commitSha === impact.head.commitSha);
+      const regressions = baselineResult.regressions.filter((item) => item.commitSha === impact.head.commitSha);
+      setReport({ repository: repositories.find((item) => item.id === repositoryId), impact, runs: reportRuns, regressions, baselines: baselineResult.baselines.filter((item) => item.status === 'approved'), generatedAt: new Date().toISOString() });
+    } catch (e) { setError(e.message); }
+    finally { setGenerating(false); }
+  }
+
+  function downloadReport() {
+    if (!report) return;
+    const blob = new Blob([createEvidenceReportMarkdown(report)], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob); const link = document.createElement('a');
+    const slug = report.repository.fullName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    link.href = url; link.download = `api-sentinel-${slug}-${report.impact.head.commitSha.slice(0, 8)}.md`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const analysisLabel = (item) => `${item.commitRef} · ${item.commitSha.slice(0, 8)} · ${new Date(item.createdAt).toLocaleString()}`;
+  const toneForRun = (status) => status === 'completed' ? 'success' : ['failed', 'dispatch_failed'].includes(status) ? 'danger' : ['queued', 'in_progress', 'dispatching'].includes(status) ? 'warning' : 'neutral';
+  return <div className="page-stack">
+    <section className="panel"><div className="section-heading"><div><h2>Generate evidence report</h2><p>Combines a live impact comparison with saved test and behavior evidence. Reports are generated on demand and downloaded as Markdown.</p></div></div>
+      {error && <div className="inline-alert" role="alert">{error}</div>}
+      {loading ? <div className="loading-row"><span className="spinner" />Loading repositories…</div> : repositories.length ? <div className="impact-form">
+        <label><span>Repository</span><select value={repositoryId} onChange={(e) => setRepositoryId(e.target.value)}>{repositories.map((item) => <option key={item.id} value={item.id}>{item.fullName}</option>)}</select></label>
+        {loadingAnalyses ? <div className="loading-row"><span className="spinner" />Loading saved analyses…</div> : analyses.length < 2 ? <div className="empty-inline">Save analyses for two different commits before generating a report.</div> : <>
+          <label><span>Base commit</span><select value={baseId} onChange={(e) => { setBaseId(e.target.value); setReport(null); }}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisLabel(item)}</option>)}</select></label>
+          <label><span>Head commit</span><select value={headId} onChange={(e) => { setHeadId(e.target.value); setReport(null); }}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisLabel(item)}</option>)}</select></label>
+          <button className="button button-primary" onClick={generateReport} disabled={generating || !baseId || !headId || baseId === headId}>{generating ? 'Building report…' : 'Generate report'} <ArrowRight size={15} /></button>
+        </>}
+      </div> : <div className="empty-inline">Connect a repository to generate an evidence report.</div>}
+    </section>
+    {report && <>
+      <section className="panel"><div className="section-heading"><div><h2>{report.repository.fullName}</h2><p>Generated {new Date(report.generatedAt).toLocaleString()} · <code>{report.impact.base.commitSha.slice(0, 8)}</code> → <code>{report.impact.head.commitSha.slice(0, 8)}</code></p></div><button className="button button-secondary" onClick={downloadReport}><FileText size={15} />Download Markdown</button></div>
+        <div className="impact-summary"><div><span>Changed files</span><strong>{report.impact.summary.changedFiles}</strong></div><div><span>Affected endpoints</span><strong>{report.impact.summary.affectedEndpoints}</strong></div><div><span>Related tests</span><strong>{report.impact.summary.relatedTests}</strong></div><div><span>Mapping confidence</span><StatusPill tone={report.impact.summary.confidence === 'high' ? 'success' : report.impact.summary.confidence === 'medium' ? 'warning' : 'danger'}>{report.impact.summary.confidence}</StatusPill></div></div>
+        {report.impact.warnings.map((warning) => <div className="inline-alert" key={warning}><CircleAlert size={15} />{warning}</div>)}
+      </section>
+      <div className="planned-grid">
+        <section className="panel"><div className="section-heading"><div><h2>Execution evidence</h2><p>Only runs pinned to the selected head commit are included.</p></div></div>{report.runs.length ? <div className="impact-result-list">{report.runs.map((run) => <article className="impact-result" key={run.id}><div className="endpoint-main"><StatusPill tone={toneForRun(run.status)}>{run.conclusion || run.status.replaceAll('_', ' ')}</StatusPill><span>{run.testFramework || 'test'} full suite</span></div><p><code>{run.commitSha}</code> · {new Date(run.createdAt).toLocaleString()} {run.workflowUrl && <>· <a href={run.workflowUrl} target="_blank" rel="noreferrer">Open Actions</a></>}</p></article>)}</div> : <div className="empty-inline">No test run is recorded for this commit.</div>}</section>
+        <section className="panel"><div className="section-heading"><div><h2>Behavior evidence</h2><p>Explicit response comparisons tied to the selected head commit.</p></div></div>{report.regressions.length ? <div className="impact-result-list">{report.regressions.map((item) => <article className="impact-result" key={item.id}><div className="endpoint-main"><StatusPill tone={item.classification === 'behavior_changed' ? 'warning' : 'success'}>{item.classification.replaceAll('_', ' ')}</StatusPill><span>{item.method} <code>{item.path}</code> · baseline v{item.baselineVersion}</span></div><p>{item.differences.length ? item.differences.join(' ') : 'No status, schema, or body differences.'}</p></article>)}</div> : <div className="empty-inline">No response comparisons are recorded for this commit.</div>}</section>
+      </div>
+      <section className="panel"><div className="section-heading"><div><h2>Affected endpoints and related tests</h2><p>Derived from saved source analyses and GitHub’s commit comparison.</p></div></div>{report.impact.endpoints.length ? <div className="impact-result-list">{report.impact.endpoints.map((endpoint) => <article className="impact-result" key={`${endpoint.method} ${endpoint.path}`}><div className="endpoint-main"><span className={`method-tag method-${endpoint.method.toLowerCase()}`}>{endpoint.method}</span><code>{endpoint.path}</code><StatusPill tone={endpoint.state === 'removed' ? 'danger' : endpoint.state === 'added' ? 'success' : 'warning'}>{endpoint.state}</StatusPill></div><p>{endpoint.confidence} confidence · related tests: {endpoint.tests.join(', ') || 'none mapped'}</p></article>)}</div> : <div className="empty-inline">No affected endpoint was identified in this comparison.</div>}<p className="muted-copy">Behavior changes are observations that need review. Test failures alone are not behavior regressions.</p></section>
+    </>}
+  </div>;
 }
 
 function SettingsPage({ user, onLogout, loggingOut, theme, onSetTheme }) {
@@ -384,7 +459,6 @@ function Dashboard({ user, onLogout, notice, theme, onToggleTheme, onSetTheme })
   const currentPage = pages.find((item) => item.id === page) || pages[0];
   let action = null;
   if (page === 'repositories') action = <button className="button button-primary" onClick={() => window.location.assign(`${API_BASE_URL}/api/v1/github/app/install`)}><Github size={16} />Connect repository</button>;
-  if (page === 'reports') action = <button className="button button-secondary" disabled title={`Available in Phase ${upcoming[page].phase}`}>Phase {upcoming[page].phase} planned</button>;
   return <div className="app-shell" data-theme={theme}><aside className="sidebar"><Brand /><div className="sidebar-section-label">WORKSPACE</div><nav className="side-navigation" aria-label="Main navigation">{pages.map(({ id, label, icon: Icon, phase }) => <button key={id} className={`side-nav ${page === id ? 'active' : ''}`} onClick={() => changePage(id)} aria-current={page === id ? 'page' : undefined}><Icon size={19} strokeWidth={1.9} /><span>{label}</span>{phase && phase > 3 && <small>PHASE {phase}</small>}</button>)}</nav><div className="sidebar-bottom"><a className="side-nav support-link" href="https://github.com" target="_blank" rel="noreferrer"><CircleHelp size={18} /><span>GitHub support</span><ArrowUpRight size={13} /></a><div className="sidebar-profile"><span className="avatar-initial">{user.username.slice(0, 1).toUpperCase()}</span><span className="sidebar-profile-copy"><b>{user.displayName || user.username}</b><small>@{user.username} · GitHub</small></span><button className="profile-logout" onClick={logout} disabled={loggingOut} aria-label="Log out" title="Log out"><LogOut size={16} /></button></div>{logoutError && <p className="sidebar-error" role="alert">{logoutError}</p>}</div></aside><main className="main-area"><div className="content-shell"><PageHeader page={page} theme={theme} onToggleTheme={onToggleTheme} action={action} />{notice === 'connected' && <div className="inline-success notice-banner"><Check size={16} /> GitHub App installation connected. Choose repositories to add them to this workspace.</div>}{notice === 'error' && <div className="inline-alert notice-banner">The GitHub App installation could not be linked. Start the installation again from Repositories.</div>}{page === 'overview' ? <Overview onOpenRepositories={() => changePage('repositories')} /> : page === 'repositories' ? <RepositoryManager /> : page === 'impact' ? <ImpactPage /> : page === 'settings' ? <SettingsPage user={user} onLogout={logout} loggingOut={loggingOut} theme={theme} onSetTheme={onSetTheme} /> : <PlannedPage page={page} />}<footer className="workspace-footer"><span>API Sentinel <i>·</i> {currentPage.phase ? `Phase ${currentPage.phase}` : 'Workspace settings'}</span><span>Source-grounded results only</span></footer></div></main></div>;
 }
 

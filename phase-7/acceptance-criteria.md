@@ -11,3 +11,14 @@
 - [ ] An owner cannot read another owner's failure groups.
 
 The current increment classifies workflow steps, not individual test assertions or root causes.
+
+## Evidence report checklist
+
+- [ ] Report generation requires two saved analyses of distinct commits in the selected connected repository.
+- [ ] The report includes exact base and head SHAs and the live impact comparison derived from those analyses.
+- [ ] Execution runs and behavior comparisons are included only when pinned to the selected head SHA.
+- [ ] A report includes affected endpoints, related tests, mapping confidence and impact warnings.
+- [ ] Missing run or behavior evidence is clearly labeled; the report does not fabricate results.
+- [ ] Only approved baseline summaries are included; response bodies, secrets, and personal data are excluded.
+- [ ] Markdown download has a repository/commit-specific filename and preserves the report evidence and generation time.
+- [ ] Test failure status is reported separately and is never described as an API regression.
