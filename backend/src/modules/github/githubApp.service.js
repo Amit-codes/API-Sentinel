@@ -170,6 +170,16 @@ export async function getSentinelWorkflowRun(installationId, owner, repository, 
   return { id: String(match.id), status: match.status, conclusion: match.conclusion, htmlUrl: match.html_url, startedAt: match.run_started_at || match.created_at, completedAt: match.updated_at };
 }
 
+export async function getSentinelWorkflowFailures(installationId, owner, repository, workflowRunId) {
+  const token = await getInstallationToken(installationId);
+  const { data } = await githubRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/actions/runs/${encodeURIComponent(workflowRunId)}/jobs?per_page=100`, { token });
+  return (data.jobs || []).slice(0, 100).map((job) => ({
+    name: String(job.name || 'Workflow job').slice(0, 160),
+    conclusion: job.conclusion || null,
+    steps: (job.steps || []).filter((step) => step.conclusion === 'failure').slice(0, 20).map((step) => String(step.name || 'Unknown step').slice(0, 160)),
+  }));
+}
+
 export function summarizeGitHubRepository(repo) {
   return {
     githubId: String(repo.id),

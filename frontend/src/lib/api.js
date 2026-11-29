@@ -49,6 +49,7 @@ export const api = {
     return request(`/repositories/${encodeURIComponent(id)}/runs`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify({ baseAnalysisId, headAnalysisId }) });
   },
   runs: (id) => request(`/repositories/${encodeURIComponent(id)}/runs`),
+  failures: (id) => request(`/repositories/${encodeURIComponent(id)}/failures`),
   async refreshRun(id, runId) {
     const { csrfToken } = await request('/auth/csrf');
     return request(`/repositories/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/refresh`, { method: 'POST', headers: { 'x-csrf-token': csrfToken } });

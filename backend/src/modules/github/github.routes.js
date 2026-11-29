@@ -6,6 +6,7 @@ import { connectRepository, disconnectRepository, finishAppInstallation, listAva
 import { createRepositoryAnalysis, getLatestRepositoryAnalysis, getRepositoryAnalysis, listRepositoryAnalyses } from '../analysis/analysis.controller.js';
 import { compareRepositoryImpact } from '../analysis/impact.controller.js';
 import { listExecutionRuns, refreshExecutionRun, startExecutionRun } from '../execution/execution.controller.js';
+import { listFailureGroups } from '../execution/failures.controller.js';
 
 export const githubRouter = Router();
 githubRouter.use(requireAuthentication);
@@ -24,6 +25,7 @@ repositoryRouter.post('/:id/analyses', requireCsrf, createRepositoryAnalysis);
 repositoryRouter.post('/:id/impact', requireCsrf, compareRepositoryImpact);
 repositoryRouter.post('/:id/runs', requireCsrf, startExecutionRun);
 repositoryRouter.get('/:id/runs', listExecutionRuns);
+repositoryRouter.get('/:id/failures', listFailureGroups);
 repositoryRouter.post('/:id/runs/:runId/refresh', requireCsrf, refreshExecutionRun);
 repositoryRouter.get('/:id/analyses', listRepositoryAnalyses);
 repositoryRouter.get('/:id/analyses/latest', getLatestRepositoryAnalysis);
