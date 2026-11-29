@@ -56,6 +56,10 @@ function StatusPill({ children, tone = 'neutral' }) {
   return <span className={`status-pill status-${tone}`}><i />{children}</span>;
 }
 
+function analysisOptionLabel(analysis) {
+  return `${analysis.commitRef} · ${analysis.commitSha.slice(0, 8)} · ${new Date(analysis.createdAt).toLocaleString()}`;
+}
+
 function AnalysisPanel({ repository }) {
   const [analysis, setAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -238,8 +242,8 @@ function ImpactPage() {
     <section className="panel impact-controls"><div className="section-heading"><div><h2>Compare analyzed commits</h2><p>Impact uses persisted Phase 3 source maps and GitHub’s exact commit comparison.</p></div><StatusPill tone="success">Phase 4 active</StatusPill></div>
       {loading ? <div className="loading-row"><span className="spinner" />Loading connected repositories…</div> : repositories.length === 0 ? <div className="empty-inline"><Github size={18} /><span>Connect a repository and analyze at least two commits to map change impact.</span></div> : <div className="impact-form">
         <label><span>Repository</span><select value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)}>{repositories.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}</select></label>
-        <label><span>Base commit</span><select value={baseId} onChange={(event) => setBaseId(event.target.value)} disabled={analyses.length < 2}>{analyses.map((item) => <option key={item.id} value={item.id}>{item.commitSha.slice(0, 8)} · {item.commitRef}</option>)}</select></label>
-        <label><span>Head commit</span><select value={headId} onChange={(event) => setHeadId(event.target.value)} disabled={!analyses.length}>{analyses.map((item) => <option key={item.id} value={item.id}>{item.commitSha.slice(0, 8)} · {item.commitRef}</option>)}</select></label>
+        <label><span>Base commit</span><select value={baseId} onChange={(event) => setBaseId(event.target.value)} disabled={analyses.length < 2}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisOptionLabel(item)}</option>)}</select></label>
+        <label><span>Head commit</span><select value={headId} onChange={(event) => setHeadId(event.target.value)} disabled={!analyses.length}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisOptionLabel(item)}</option>)}</select></label>
         <button className="button button-primary" onClick={compare} disabled={comparing || analyses.length < 2 || !baseId || !headId || baseId === headId}>{comparing ? 'Mapping impact…' : 'Compare commits'} <ArrowRight size={15} /></button>
       </div>}
       {!loading && repositories.length > 0 && analyses.length < 2 && <div className="empty-inline impact-hint"><CircleHelp size={17} /><span>Two different commits need saved analyses. Analyze the current branch, then analyze again after a new commit is pushed or select another branch with a different commit.</span></div>}
@@ -411,7 +415,6 @@ function ReportsPage() {
     link.href = url; link.download = `api-sentinel-${slug}-${report.impact.head.commitSha.slice(0, 8)}.md`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const analysisLabel = (item) => `${item.commitRef} · ${item.commitSha.slice(0, 8)} · ${new Date(item.createdAt).toLocaleString()}`;
   const toneForRun = (status) => status === 'completed' ? 'success' : ['failed', 'dispatch_failed'].includes(status) ? 'danger' : ['queued', 'in_progress', 'dispatching'].includes(status) ? 'warning' : 'neutral';
   return <div className="page-stack">
     <section className="panel"><div className="section-heading"><div><h2>Generate evidence report</h2><p>Combines a live impact comparison with saved test and behavior evidence. Reports are generated on demand and downloaded as Markdown.</p></div></div>
@@ -419,8 +422,8 @@ function ReportsPage() {
       {loading ? <div className="loading-row"><span className="spinner" />Loading repositories…</div> : repositories.length ? <div className="impact-form">
         <label><span>Repository</span><select value={repositoryId} onChange={(e) => setRepositoryId(e.target.value)}>{repositories.map((item) => <option key={item.id} value={item.id}>{item.fullName}</option>)}</select></label>
         {loadingAnalyses ? <div className="loading-row"><span className="spinner" />Loading saved analyses…</div> : analyses.length < 2 ? <div className="empty-inline">Save analyses for two different commits before generating a report.</div> : <>
-          <label><span>Base commit</span><select value={baseId} onChange={(e) => { setBaseId(e.target.value); setReport(null); }}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisLabel(item)}</option>)}</select></label>
-          <label><span>Head commit</span><select value={headId} onChange={(e) => { setHeadId(e.target.value); setReport(null); }}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisLabel(item)}</option>)}</select></label>
+          <label><span>Base commit</span><select value={baseId} onChange={(e) => { setBaseId(e.target.value); setReport(null); }}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisOptionLabel(item)}</option>)}</select></label>
+          <label><span>Head commit</span><select value={headId} onChange={(e) => { setHeadId(e.target.value); setReport(null); }}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisOptionLabel(item)}</option>)}</select></label>
           <button className="button button-primary" onClick={generateReport} disabled={generating || !baseId || !headId || baseId === headId}>{generating ? 'Building report…' : 'Generate report'} <ArrowRight size={15} /></button>
         </>}
       </div> : <div className="empty-inline">Connect a repository to generate an evidence report.</div>}
