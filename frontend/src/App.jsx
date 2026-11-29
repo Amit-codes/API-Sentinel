@@ -13,7 +13,6 @@ const pages = [
   { id: 'repositories', label: 'Repositories', icon: GitFork, phase: 3 },
   { id: 'impact', label: 'Impact Analysis', icon: GitBranch, phase: 4 },
   { id: 'test-runs', label: 'Test Runs', icon: Play, phase: 5 },
-  { id: 'regressions', label: 'Regressions', icon: AlertTriangle, phase: 6 },
   { id: 'failures', label: 'Failure Insights', icon: CircleAlert, phase: 7 },
   { id: 'reports', label: 'Reports', icon: FileText, phase: 7 },
   { id: 'baselines', label: 'Baselines', icon: Bookmark, phase: 6 },
@@ -37,10 +36,9 @@ function PageHeader({ page, theme, onToggleTheme, action }) {
     repositories: 'Connected GitHub repositories, monitored branches and source analysis.',
     impact: 'Changed files, affected endpoints and the evidence behind each mapping.',
     'test-runs': 'Execution history, selected tests and run configuration.',
-    regressions: 'Behavior differences against approved API baselines.',
     failures: 'Related failures grouped to make investigation easier.',
     reports: 'Evidence-backed summaries for repository analyses and test runs.',
-    baselines: 'Approved response baselines and their version history.',
+    baselines: 'Approved response baselines, versions, and behavior comparisons.',
     settings: 'Account, appearance and workspace preferences.',
   };
   return <header className="page-header"><div><div className="page-eyebrow">API SENTINEL <span>/</span> WORKSPACE</div><h1>{current.label}</h1><p>{descriptions[page] || descriptions.overview}</p></div><div className="page-header-actions">{action}<ThemeToggle theme={theme} onToggle={onToggleTheme} compact /></div></header>;
@@ -260,7 +258,6 @@ function ImpactPage() {
 
 const upcoming = {
   'test-runs': { phase: 5, title: 'Test execution', text: 'Runs execute on temporary GitHub-hosted runners at the exact analyzed commit. API Sentinel credentials are never sent to repository code.' },
-  regressions: { phase: 6, title: 'Observed behavior comparisons', text: 'Compare a supplied endpoint response with the active developer-approved baseline. Test failures alone are never classified as regressions.' },
   failures: { phase: 7, title: 'Failure insights', text: 'Related failed workflow steps are grouped using GitHub Actions job metadata. A failed suite is not automatically an API behavior regression.' },
   reports: { phase: 7, title: 'Evidence reports', text: 'Generate a report from saved commit analyses, an impact comparison, test runs, and recorded behavior comparisons.' },
   baselines: { phase: 6, title: 'Approved response baselines', text: 'Create draft snapshots, approve versions, and compare later observed responses at saved analyzed commits.' },
@@ -354,7 +351,7 @@ function PlannedPage({ page }) {
   if (page === 'test-runs') return <TestRunsPage />;
   if (page === 'failures') return <FailureInsightsPage />;
   if (page === 'reports') return <ReportsPage />;
-  if (page === 'baselines' || page === 'regressions') return <BaselinesPage />;
+  if (page === 'baselines') return <BaselinesPage />;
   return <div className="page-stack"><section className="panel planned-banner"><div className="planned-icon"><Workflow size={22} /></div><div><span className="panel-kicker">PLANNED CAPABILITY · PHASE {details.phase}</span><h2>{details.title}</h2><p>{details.text}</p><StatusPill tone="neutral">Not active yet</StatusPill></div></section><div className="planned-grid"><section className="panel"><span className="panel-kicker">CURRENT INPUT</span><h3>Repository analysis</h3><p>Connect a repository and inspect a real commit from the Repositories page. That analysis is persisted and can be reviewed now.</p></section><section className="panel"><span className="panel-kicker">PHASE GATE</span><h3>Available after implementation</h3><p>This page will use saved project data when its phase is built and manually accepted. There are no illustrative run records here.</p></section></div></div>;
 }
 
