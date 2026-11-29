@@ -239,7 +239,7 @@ function ImpactPage() {
   return <div className="page-stack impact-page">
     {error && <div className="inline-alert" role="alert">{error}</div>}
     {runNotice && <div className="inline-success">{runNotice}</div>}
-    <section className="panel impact-controls"><div className="section-heading"><div><h2>Compare analyzed commits</h2><p>Impact uses persisted Phase 3 source maps and GitHub’s exact commit comparison.</p></div><StatusPill tone="success">Phase 4 active</StatusPill></div>
+    <section className="panel impact-controls"><div className="section-heading"><div><h2>Compare analyzed commits</h2><p>Impact uses persisted source maps and GitHub’s exact commit comparison.</p></div><StatusPill tone="success">Phase 4 active</StatusPill></div>
       {loading ? <div className="loading-row"><span className="spinner" />Loading connected repositories…</div> : repositories.length === 0 ? <div className="empty-inline"><Github size={18} /><span>Connect a repository and analyze at least two commits to map change impact.</span></div> : <div className="impact-form">
         <label><span>Repository</span><select value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)}>{repositories.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}</select></label>
         <label><span>Base commit</span><select value={baseId} onChange={(event) => setBaseId(event.target.value)} disabled={analyses.length < 2}>{analyses.map((item) => <option key={item.id} value={item.id}>{analysisOptionLabel(item)}</option>)}</select></label>
