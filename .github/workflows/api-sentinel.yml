@@ -1,0 +1,78 @@
+name: API Sentinel isolated test run
+run-name: "API Sentinel Run #${{ inputs.sentinelRunId || github.run_number }}"
+
+on:
+  push:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/api-sentinel.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/api-sentinel.yml'
+  workflow_dispatch:
+    inputs:
+      sentinelRunId:
+        description: API Sentinel run identifier
+        required: true
+        type: string
+      commitSha:
+        description: Exact analyzed commit to test
+        required: true
+        type: string
+      testFramework:
+        description: Test framework selected by API Sentinel
+        required: true
+        type: choice
+        options:
+          - jest
+          - vitest
+      workingDirectory:
+        description: Directory containing package.json and the npm lockfile
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      MONGODB_URI: mongodb://127.0.0.1:27017/api-sentinel-test
+      SESSION_SECRET: api-sentinel-test-session-secret-32
+      GITHUB_CLIENT_ID: test-client-id
+      GITHUB_CLIENT_SECRET: test-client-secret
+      WEB_ORIGIN: http://localhost:5173
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commitSha || github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        working-directory: ${{ inputs.workingDirectory || 'backend' }}
+        run: npm ci
+      - name: Run full Jest suite
+        if: ${{ inputs.testFramework == 'jest' || github.event_name != 'workflow_dispatch' }}
+        id: jest
+        continue-on-error: true
+        working-directory: ${{ inputs.workingDirectory || 'backend' }}
+        run: npm test -- --json --outputFile=api-sentinel-results.json
+      - name: Run full Vitest suite
+        if: inputs.testFramework == 'vitest'
+        id: vitest
+        continue-on-error: true
+        working-directory: ${{ inputs.workingDirectory || 'backend' }}
+        run: npx --no-install vitest run
+      - name: Report assertion failures
+        if: always() && (steps.jest.outcome == 'failure' || steps.vitest.outcome == 'failure')
+        run: exit 1
