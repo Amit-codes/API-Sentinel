@@ -178,7 +178,7 @@ function Overview({ onOpenRepositories }) {
     {loading ? <div className="loading-row"><span className="spinner" />Loading workspace…</div> : <>
       <div className="metric-grid"><MetricCard label="Connected repositories" value={repositories.length} note="Authorized GitHub repositories" icon={Github} /><MetricCard label="Discovered endpoints" value={analysis?.summary.endpoints ?? '—'} note={analysis ? `Latest analysis · ${analysis.commitSha.slice(0, 8)}` : 'Run a repository analysis first'} icon={GitBranch} /><MetricCard label="Discovered test files" value={analysis?.summary.testFiles ?? '—'} note={analysis?.project.testFramework ? `${analysis.project.testFramework} detected` : 'No supported test runner detected'} icon={Workflow} /><MetricCard label="Analysis status" value={analysis ? analysis.status : 'Not run'} note={analysis ? `Commit ${analysis.commitSha.slice(0, 8)} · ${analysis.commitRef}` : 'No saved analysis for this repository'} icon={ShieldCheck} tone={analysis?.status === 'partial' ? 'metric-warning' : ''} /></div>
       {repositories.length === 0 ? <div className="empty-panel large-empty"><div className="empty-symbol"><ShieldCheck size={28} /></div><h2>Your workspace is ready</h2><p>Connect a repository and run a source analysis to discover its Express endpoints, dependencies and tests.</p><button className="button button-primary" onClick={onOpenRepositories}>Connect repository <ArrowRight size={15} /></button></div> : <div className="overview-grid"><section className="panel"><div className="section-heading"><div><h2>Repository activity</h2><p>Latest push recorded by the GitHub App</p></div><button className="link-button" onClick={onOpenRepositories}>View repositories <ArrowUpRight size={14} /></button></div><div className="activity-details"><span className="activity-dot" /><div><b>{selected?.lastCommitSha ? `Commit ${selected.lastCommitSha.slice(0, 8)} pushed to ${selected.selectedBranch}` : 'Waiting for a push on the selected branch'}</b><span>{selected?.lastPushAt ? new Date(selected.lastPushAt).toLocaleString() : 'No push event has been received for this branch yet.'}</span></div></div>{analysis && <div className="activity-details analysis-activity"><span className="activity-dot violet" /><div><b>{analysis.summary.endpoints} endpoint{analysis.summary.endpoints === 1 ? '' : 's'} discovered</b><span>Source inspection completed for commit {analysis.commitSha.slice(0, 8)}.</span></div><StatusPill tone={analysis.status === 'completed' ? 'success' : 'warning'}>{analysis.status}</StatusPill></div>}</section><section className="panel next-step-panel"><span className="panel-kicker"><Sparkles size={14} /> NEXT STEP</span><h2>{analysis ? 'Review your source map' : 'Analyze your repository'}</h2><p>{analysis ? 'Inspect the discovered endpoints, relationships and test mappings on the repository page.' : 'Run Phase 3 analysis to identify Express routes and discover test files in the selected repository.'}</p><button className="button button-secondary" onClick={onOpenRepositories}>{analysis ? 'Open analysis' : 'Open repositories'} <ArrowRight size={14} /></button></section></div>}
-      <footer className="page-footnote"><span>API Sentinel</span><span>Repository discovery is available in Phase 3. Test execution and regression results require later phases.</span></footer>
+      <footer className="page-footnote"><span>API Sentinel</span><span>Repository discovery and manual behavior comparisons use saved repository evidence.</span></footer>
     </>}
   </div>;
 }
@@ -259,10 +259,10 @@ function ImpactPage() {
 
 const upcoming = {
   'test-runs': { phase: 5, title: 'Test execution', text: 'Runs execute on temporary GitHub-hosted runners at the exact analyzed commit. API Sentinel credentials are never sent to repository code.' },
-  regressions: { phase: 6, title: 'Regression detection is planned', text: 'Phase 6 will compare observed API behavior against developer-approved, versioned baselines.' },
+  regressions: { phase: 6, title: 'Observed behavior comparisons', text: 'Compare a supplied endpoint response with the active developer-approved baseline. Test failures alone are never classified as regressions.' },
   failures: { phase: 7, title: 'Failure grouping is planned', text: 'Phase 7 will classify execution failures and group related evidence without treating every failed test as a regression.' },
   reports: { phase: 7, title: 'Evidence reports are planned', text: 'Reports will summarize real commit, impact, execution and regression evidence as those capabilities are implemented.' },
-  baselines: { phase: 6, title: 'Approved baselines are planned', text: 'Phase 6 will add baseline creation, approval and version history. No sample baselines are shown as real data.' },
+  baselines: { phase: 6, title: 'Approved response baselines', text: 'Create draft snapshots, approve versions, and compare later observed responses at saved analyzed commits.' },
 };
 
 function TestRunsPage() {
@@ -281,9 +281,77 @@ function TestRunsPage() {
   return <div className="page-stack"><section className="panel"><div className="section-heading"><div><h2>Execution history</h2><p>Full Jest or Vitest suite · exact commit checkout · ephemeral GitHub-hosted runner</p></div><button className="button button-secondary" onClick={refreshAll} disabled={refreshing || loading}><RefreshCw size={15} />{refreshing ? 'Refreshing…' : 'Refresh'}</button></div>{error && <div className="inline-alert" role="alert">{error}</div>}{loading ? <div className="loading-row"><span className="spinner" />Loading repositories…</div> : repositories.length === 0 ? <div className="empty-inline">Connect a GitHub repository to view test runs.</div> : <label className="impact-form"><span>Repository</span><select value={repositoryId} onChange={(e) => setRepositoryId(e.target.value)}>{repositories.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}</select></label>}{runs.length > 0 && <div className="table-wrap"><table><thead><tr><th>Commit</th><th>Selection</th><th>Created</th><th>Result</th><th>Workflow</th></tr></thead><tbody>{runs.map((run) => <tr key={run.id}><td><code>{run.commitSha.slice(0, 8)}</code><small className="muted-copy"> · {run.commitRef}</small></td><td>Full {run.testFramework || 'Jest'} suite</td><td>{new Date(run.createdAt).toLocaleString()}</td><td><StatusPill tone={tone(run.status)}>{run.conclusion || run.status.replaceAll('_', ' ')}</StatusPill></td><td>{run.workflowUrl ? <a className="link-button" href={run.workflowUrl} target="_blank" rel="noreferrer">Open Actions <ArrowUpRight size={13} /></a> : '—'}</td></tr>)}</tbody></table></div>}{!loading && repositoryId && runs.length === 0 && <div className="empty-inline">No execution runs yet. Compare two analyzed commits and start a full-suite run from Impact Analysis.</div>}</section></div>;
 }
 
+function BaselinesPage() {
+  const [repositories, setRepositories] = useState([]);
+  const [repositoryId, setRepositoryId] = useState('');
+  const [data, setData] = useState({ baselines: [], regressions: [], endpoints: [], analysisCommitSha: '' });
+  const [endpointId, setEndpointId] = useState('');
+  const [baselineId, setBaselineId] = useState('');
+  const [commitSha, setCommitSha] = useState('');
+  const [statusCode, setStatusCode] = useState('200');
+  const [bodyText, setBodyText] = useState('{}');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  useEffect(() => { api.repositories().then(({ repositories: items }) => { setRepositories(items); setRepositoryId(items[0]?.id || ''); }).catch((e) => setError(e.message)).finally(() => setLoading(false)); }, []);
+  const load = useCallback(async () => {
+    if (!repositoryId) { setData({ baselines: [], regressions: [], endpoints: [], analysisCommitSha: '' }); return; }
+    try {
+      const result = await api.baselines(repositoryId); setData(result);
+      setEndpointId((current) => result.endpoints.some((item) => item.id === current) ? current : result.endpoints[0]?.id || '');
+      setBaselineId((current) => result.baselines.some((item) => item.id === current) ? current : result.baselines[0]?.id || '');
+      if (result.analysisCommitSha) setCommitSha((current) => current || result.analysisCommitSha);
+      setError('');
+    } catch (e) { setError(e.message); }
+  }, [repositoryId]);
+  useEffect(() => { load(); }, [load]);
+  const selectedBaseline = data.baselines.find((item) => item.id === baselineId);
+  async function submit(operation) {
+    setSaving(true); setError(''); setMessage('');
+    try {
+      let body;
+      try { body = JSON.parse(bodyText); } catch { throw new Error('Response body must be valid JSON.'); }
+      const input = { commitSha: commitSha.trim(), statusCode: Number(statusCode), body };
+      let result;
+      if (operation === 'create') result = await api.createBaseline(repositoryId, { ...input, endpointId });
+      if (operation === 'version') result = await api.addBaselineVersion(repositoryId, baselineId, input);
+      if (operation === 'approve') result = await api.approveBaseline(repositoryId, baselineId);
+      if (operation === 'compare') result = await api.compareBaseline(repositoryId, baselineId, input);
+      if (operation === 'create') setBaselineId(result.baseline.id);
+      setMessage(operation === 'compare' ? `Comparison recorded: ${result.regression.classification.replaceAll('_', ' ')}.` : operation === 'approve' ? `Baseline version ${result.baseline.activeVersion} approved.` : operation === 'version' ? `Draft version ${result.baseline.versions.at(-1).version} added. Approve it to make it active.` : 'Draft baseline created. Review and approve it to activate comparisons.');
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setSaving(false); }
+  }
+  const tone = (classification) => classification === 'behavior_changed' ? 'danger' : 'success';
+  return <div className="page-stack">
+    {error && <div className="inline-alert" role="alert">{error}</div>}{message && <div className="inline-success" role="status"><Check size={15} />{message}</div>}
+    <section className="panel"><div className="section-heading"><div><h2>Observed response baselines</h2><p>Save a real endpoint response, approve it, then compare later observations at analyzed commits.</p></div><StatusPill tone="warning">Manual observations</StatusPill></div>
+      {loading ? <div className="loading-row"><span className="spinner" />Loading repositories…</div> : repositories.length === 0 ? <div className="empty-inline">Connect a repository and analyze it before creating response baselines.</div> : <div className="baseline-form">
+        <label><span>Repository</span><select value={repositoryId} onChange={(e) => { setRepositoryId(e.target.value); setBaselineId(''); setCommitSha(''); }}>{repositories.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}</select></label>
+        <label><span>Endpoint</span><select value={endpointId} onChange={(e) => setEndpointId(e.target.value)} disabled={!data.endpoints.length}><option value="">Select endpoint</option>{data.endpoints.map((endpoint) => <option key={endpoint.id} value={endpoint.id}>{endpoint.method} {endpoint.path} · {endpoint.confidence}</option>)}</select></label>
+        {data.baselines.length > 0 && <label><span>Baseline</span><select value={baselineId} onChange={(e) => setBaselineId(e.target.value)}><option value="">Create a new baseline</option>{data.baselines.map((item) => <option key={item.id} value={item.id}>{item.method} {item.path} · {item.status}</option>)}</select></label>}
+        <label><span>Observed commit SHA</span><input value={commitSha} onChange={(e) => setCommitSha(e.target.value)} placeholder={data.analysisCommitSha || '40 character commit SHA'} /></label>
+        <label><span>HTTP status</span><input type="number" min="100" max="599" value={statusCode} onChange={(e) => setStatusCode(e.target.value)} /></label>
+        <label className="baseline-body"><span>Observed JSON response body</span><textarea value={bodyText} onChange={(e) => setBodyText(e.target.value)} rows="6" spellCheck="false" /></label>
+        <div className="baseline-actions">
+          {!selectedBaseline && <button className="button button-primary" onClick={() => submit('create')} disabled={saving || !endpointId || !commitSha}>{saving ? 'Saving…' : 'Save draft baseline'}</button>}
+          {selectedBaseline?.status === 'draft' && <><button className="button button-secondary" onClick={() => submit('version')} disabled={saving || !commitSha}>{saving ? 'Saving…' : 'Add another draft version'}</button><button className="button button-primary" onClick={() => submit('approve')} disabled={saving}>{saving ? 'Approving…' : `Approve version ${selectedBaseline.versions.at(-1)?.version || ''}`}</button>{selectedBaseline.activeVersion && <button className="button button-secondary" onClick={() => submit('compare')} disabled={saving || !commitSha}>{saving ? 'Comparing…' : `Compare with active v${selectedBaseline.activeVersion}`}</button>}</>}
+          {selectedBaseline?.status === 'approved' && <><button className="button button-secondary" onClick={() => submit('version')} disabled={saving || !commitSha}>{saving ? 'Saving…' : 'Add draft version'}</button><button className="button button-primary" onClick={() => submit('compare')} disabled={saving || !commitSha}>{saving ? 'Comparing…' : 'Compare observation'}</button></>}
+        </div>
+      </div>}
+      {data.analysisCommitSha && <p className="muted-copy">Latest saved endpoint analysis: <code>{data.analysisCommitSha}</code>. Snapshots must reference a saved analysis commit. Response data is stored as supplied; omit secrets and personal data.</p>}
+    </section>
+    <section className="panel"><div className="section-heading"><div><h2>Baseline versions</h2><p>Only the explicitly approved version is used for regression comparisons.</p></div></div>{data.baselines.length ? <div className="impact-result-list">{data.baselines.map((item) => <article className="impact-result" key={item.id}><div className="endpoint-main"><span className={`method-tag method-${item.method.toLowerCase()}`}>{item.method}</span><code>{item.path}</code><StatusPill tone={item.status === 'approved' ? 'success' : 'warning'}>{item.status}{item.activeVersion ? ` · v${item.activeVersion} active` : ''}</StatusPill></div>{item.versions.map((version) => <p key={version.version}>v{version.version} · HTTP {version.statusCode} · <code>{version.commitSha.slice(0, 8)}</code>{version.approvedAt ? ` · approved ${new Date(version.approvedAt).toLocaleString()}` : ' · awaiting approval'}</p>)}</article>)}</div> : <div className="empty-inline">No baselines saved yet. Record an observed response above to create a draft.</div>}</section>
+    <section className="panel"><div className="section-heading"><div><h2>Behavior comparisons</h2><p>Reports distinguish response changes from test-run outcomes.</p></div></div>{data.regressions.length ? <div className="table-wrap"><table><thead><tr><th>Commit</th><th>Endpoint</th><th>Baseline</th><th>Result</th><th>Differences</th><th>Compared</th></tr></thead><tbody>{data.regressions.map((item) => <tr key={item.id}><td><code>{item.commitSha.slice(0, 8)}</code></td><td>{item.method} <code>{item.path}</code></td><td>v{item.baselineVersion}</td><td><StatusPill tone={tone(item.classification)}>{item.classification.replaceAll('_', ' ')}</StatusPill></td><td>{item.differences.length ? item.differences.join(' ') : 'No status, schema or body changes.'}</td><td>{new Date(item.createdAt).toLocaleString()}</td></tr>)}</tbody></table></div> : <div className="empty-inline">No response comparisons recorded.</div>}</section>
+  </div>;
+}
+
 function PlannedPage({ page }) {
   const details = upcoming[page];
   if (page === 'test-runs') return <TestRunsPage />;
+  if (page === 'baselines' || page === 'regressions') return <BaselinesPage />;
   return <div className="page-stack"><section className="panel planned-banner"><div className="planned-icon"><Workflow size={22} /></div><div><span className="panel-kicker">PLANNED CAPABILITY · PHASE {details.phase}</span><h2>{details.title}</h2><p>{details.text}</p><StatusPill tone="neutral">Not active yet</StatusPill></div></section><div className="planned-grid"><section className="panel"><span className="panel-kicker">CURRENT INPUT</span><h3>Repository analysis</h3><p>Connect a repository and inspect a real commit from the Repositories page. That analysis is persisted and can be reviewed now.</p></section><section className="panel"><span className="panel-kicker">PHASE GATE</span><h3>Available after implementation</h3><p>This page will use saved project data when its phase is built and manually accepted. There are no illustrative run records here.</p></section></div></div>;
 }
 
@@ -304,7 +372,7 @@ function Dashboard({ user, onLogout, notice, theme, onToggleTheme, onSetTheme })
   const currentPage = pages.find((item) => item.id === page) || pages[0];
   let action = null;
   if (page === 'repositories') action = <button className="button button-primary" onClick={() => window.location.assign(`${API_BASE_URL}/api/v1/github/app/install`)}><Github size={16} />Connect repository</button>;
-  if (['regressions', 'failures', 'reports', 'baselines'].includes(page)) action = <button className="button button-secondary" disabled title={`Available in Phase ${upcoming[page].phase}`}>Phase {upcoming[page].phase} planned</button>;
+  if (['failures', 'reports'].includes(page)) action = <button className="button button-secondary" disabled title={`Available in Phase ${upcoming[page].phase}`}>Phase {upcoming[page].phase} planned</button>;
   return <div className="app-shell" data-theme={theme}><aside className="sidebar"><Brand /><div className="sidebar-section-label">WORKSPACE</div><nav className="side-navigation" aria-label="Main navigation">{pages.map(({ id, label, icon: Icon, phase }) => <button key={id} className={`side-nav ${page === id ? 'active' : ''}`} onClick={() => changePage(id)} aria-current={page === id ? 'page' : undefined}><Icon size={19} strokeWidth={1.9} /><span>{label}</span>{phase && phase > 3 && <small>PHASE {phase}</small>}</button>)}</nav><div className="sidebar-bottom"><a className="side-nav support-link" href="https://github.com" target="_blank" rel="noreferrer"><CircleHelp size={18} /><span>GitHub support</span><ArrowUpRight size={13} /></a><div className="sidebar-profile"><span className="avatar-initial">{user.username.slice(0, 1).toUpperCase()}</span><span className="sidebar-profile-copy"><b>{user.displayName || user.username}</b><small>@{user.username} · GitHub</small></span><button className="profile-logout" onClick={logout} disabled={loggingOut} aria-label="Log out" title="Log out"><LogOut size={16} /></button></div>{logoutError && <p className="sidebar-error" role="alert">{logoutError}</p>}</div></aside><main className="main-area"><div className="content-shell"><PageHeader page={page} theme={theme} onToggleTheme={onToggleTheme} action={action} />{notice === 'connected' && <div className="inline-success notice-banner"><Check size={16} /> GitHub App installation connected. Choose repositories to add them to this workspace.</div>}{notice === 'error' && <div className="inline-alert notice-banner">The GitHub App installation could not be linked. Start the installation again from Repositories.</div>}{page === 'overview' ? <Overview onOpenRepositories={() => changePage('repositories')} /> : page === 'repositories' ? <RepositoryManager /> : page === 'impact' ? <ImpactPage /> : page === 'settings' ? <SettingsPage user={user} onLogout={logout} loggingOut={loggingOut} theme={theme} onSetTheme={onSetTheme} /> : <PlannedPage page={page} />}<footer className="workspace-footer"><span>API Sentinel <i>·</i> {currentPage.phase ? `Phase ${currentPage.phase}` : 'Workspace settings'}</span><span>Source-grounded results only</span></footer></div></main></div>;
 }
 

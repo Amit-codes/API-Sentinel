@@ -12,6 +12,7 @@ import { authRouter } from './modules/auth/auth.routes.js';
 import { githubRouter, repositoryRouter } from './modules/github/github.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
 import { webhookRouter } from './modules/webhooks/webhook.routes.js';
+import { baselineRouter } from './modules/baselines/baselines.routes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 export function createApp() {
@@ -25,7 +26,7 @@ export function createApp() {
   }));
   app.use(cors({ origin: env.WEB_ORIGIN, credentials: true, methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id'] }));
   app.use('/api/v1/webhooks/github', express.raw({ type: 'application/json', limit: '10mb' }), webhookRouter);
-  app.use(express.json({ limit: '32kb' }));
+  app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use(session({
     name: 'api-sentinel.sid',
@@ -44,6 +45,7 @@ export function createApp() {
   app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }), authRouter);
   app.use('/api/v1/github', rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false }), githubRouter);
   app.use('/api/v1/repositories', rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false }), repositoryRouter);
+  app.use('/api/v1/repositories/:id/baselines', baselineRouter);
   app.use('/api/v1/users', usersRouter);
   app.use(notFound);
   app.use(errorHandler);
