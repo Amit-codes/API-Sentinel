@@ -108,11 +108,17 @@ function analyzeFile(path, text, paths, warnings, { includeRoutes = true } = {})
   const { file, diagnostics } = parseSource(path, text);
   const imports = [];
   const symbols = new Set();
+  const symbolLines = new Map();
   const appRouters = new Set();
   const routerNames = new Set();
   const importedBindings = new Map();
   const importedBindingNames = new Map();
   const calls = [];
+  let defaultExportTarget = null;
+
+  const recordSymbolLine = (name, node) => {
+    if (name && node) symbolLines.set(name, file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
+  };
 
   function visit(node) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
@@ -145,16 +151,37 @@ function analyzeFile(path, text, paths, warnings, { includeRoutes = true } = {})
       if (callee === 'express.Router' || callee === 'Router') routerNames.add(name);
       if (callee === 'express') appRouters.add(name);
     }
-    if (ts.isFunctionDeclaration(node) && node.name) symbols.add(node.name.text);
-    if (ts.isClassDeclaration(node) && node.name) symbols.add(node.name.text);
-    if (ts.isMethodDeclaration(node) && node.name) symbols.add(node.name.getText(file));
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-      if (node.initializer && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) symbols.add(node.name.text);
+    if (ts.isFunctionDeclaration(node)) {
+      if (node.name) {
+        symbols.add(node.name.text);
+        recordSymbolLine(node.name.text, node);
+      }
+      if (node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)) recordSymbolLine('default', node);
     }
+    if (ts.isClassDeclaration(node)) {
+      if (node.name) {
+        symbols.add(node.name.text);
+        recordSymbolLine(node.name.text, node);
+      }
+      if (node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)) recordSymbolLine('default', node);
+    }
+    if (ts.isMethodDeclaration(node) && node.name) {
+      const name = node.name.getText(file);
+      symbols.add(name);
+      recordSymbolLine(name, node);
+    }
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      if (node.initializer && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) {
+        symbols.add(node.name.text);
+        recordSymbolLine(node.name.text, node);
+      }
+    }
+    if (ts.isExportAssignment(node) && ts.isIdentifier(node.expression)) defaultExportTarget = node.expression.text;
     if (ts.isCallExpression(node)) calls.push(node);
     ts.forEachChild(node, visit);
   }
   visit(file);
+  if (defaultExportTarget && symbolLines.has(defaultExportTarget)) symbolLines.set('default', symbolLines.get(defaultExportTarget));
 
   if (path.split('/').at(-1)?.toLowerCase().startsWith('app.')) appRouters.add('app');
   const dependencies = [...imports];
@@ -236,7 +263,27 @@ function analyzeFile(path, text, paths, warnings, { includeRoutes = true } = {})
     if (targetName && localSymbols.has(targetName)) dependencies.push({ fromPath: path, toPath: path, specifier: null, relationType: 'calls_function', symbol: targetName, confidence: 'medium' });
     else if (targetName && importsBySymbol.has(targetName)) dependencies.push({ fromPath: path, toPath: importsBySymbol.get(targetName), specifier: null, relationType: 'calls_function', symbol: targetName, confidence: 'medium' });
   }
-  return { path, text, file, diagnostics, symbols: [...symbols].slice(0, 200), imports, dependencies, routes, mounts, routerNames: [...routerNames], appRouters: [...appRouters], importedBindings, importedBindingNames };
+  return { path, text, file, diagnostics, symbols: [...symbols].slice(0, 200), symbolLines, imports, dependencies, routes, mounts, routerNames: [...routerNames], appRouters: [...appRouters], importedBindings, importedBindingNames };
+}
+
+function resolveControllerLocations(parsedFiles) {
+  const filesByPath = new Map(parsedFiles.map((file) => [file.path, file]));
+  for (const file of parsedFiles) {
+    for (const route of file.routes) {
+      const locations = new Map();
+      for (const handler of route.handlerNames) {
+        const [binding, member] = handler.split('.');
+        const controllerPath = file.importedBindings.get(binding);
+        const controller = controllerPath && filesByPath.get(controllerPath);
+        if (!controller) continue;
+        const importedName = file.importedBindingNames.get(binding);
+        const symbol = importedName === '*' ? member : importedName || binding;
+        const line = controller.symbolLines.get(symbol);
+        if (line) locations.set(`${controllerPath}:${line}:${symbol}`, { path: controllerPath, line, symbol });
+      }
+      route.controllerLocations = [...locations.values()];
+    }
+  }
 }
 
 function resolveMountedRoutes(parsedFiles, warnings) {
@@ -402,6 +449,7 @@ export function analyzeRepositoryFiles(files, { sourceFileCount = files.size, tr
     sourceFileRecords.push({ path, blobSha: entry.sha, language: languageFor(path), kind: sourceKind(path), symbols: parsed.symbols, parseDiagnostics: parsed.diagnostics });
   }
 
+  resolveControllerLocations(parsedFiles);
   const endpoints = resolveMountedRoutes(parsedFiles, warnings);
   const dependencies = [];
   const dependencyKeys = new Set();
