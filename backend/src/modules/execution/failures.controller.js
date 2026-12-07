@@ -4,7 +4,7 @@ import { GitHubInstallation } from '../../database/models/GitHubInstallation.js'
 import { Repository } from '../../database/models/Repository.js';
 import { HttpError } from '../../shared/HttpError.js';
 import { getSentinelWorkflowFailures } from '../github/githubApp.service.js';
-import { classifyFailureSteps } from './failureClassifier.js';
+import { classifyExecutionFailure } from './failureClassifier.js';
 
 async function withConcurrency(items, limit, operation) {
   const results = new Array(items.length);
@@ -26,11 +26,11 @@ export async function listFailureGroups(req, res) {
   if (!installation) throw new HttpError(404, 'INSTALLATION_NOT_FOUND', 'The GitHub App installation is no longer active.');
   const runs = await ExecutionRun.find({ repositoryId: repository._id, ownerUserId: req.session.userId, status: { $in: ['failed', 'dispatch_failed'] } }).sort({ completedAt: -1, createdAt: -1 }).limit(50).lean();
   const resolved = await withConcurrency(runs, 5, async (run) => {
-    if (!run.workflowRunId) return { run, jobs: [], group: classifyFailureSteps([], run.conclusion) };
+    if (!run.workflowRunId) return { run, jobs: [], group: classifyExecutionFailure({ workflowRunId: run.workflowRunId, conclusion: run.conclusion }) };
     try {
       const jobs = await getSentinelWorkflowFailures(repository.installationId, repository.ownerLogin, repository.name, run.workflowRunId);
       const failedSteps = jobs.flatMap((job) => job.steps);
-      return { run, jobs, failedSteps, group: classifyFailureSteps(failedSteps, run.conclusion) };
+      return { run, jobs, failedSteps, group: classifyExecutionFailure({ workflowRunId: run.workflowRunId, failedSteps, conclusion: run.conclusion }) };
     } catch {
       return { run, jobs: [], group: { type: 'unavailable', label: 'Workflow details unavailable' } };
     }

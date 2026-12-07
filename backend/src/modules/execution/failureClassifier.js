@@ -6,3 +6,8 @@ export function classifyFailureSteps(stepNames, conclusion) {
   if (conclusion === 'failure') return { type: 'workflow', label: 'Workflow failed; inspect Actions logs' };
   return { type: 'unknown', label: 'Failure cause unavailable' };
 }
+
+export function classifyExecutionFailure({ workflowRunId, failedSteps = [], conclusion }) {
+  if (!workflowRunId) return { type: 'workflow', label: 'Workflow failed; inspect Actions logs' };
+  return classifyFailureSteps(failedSteps, conclusion);
+}
