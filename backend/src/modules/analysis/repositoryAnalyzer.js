@@ -104,13 +104,14 @@ function parseSource(path, text) {
   return { file, diagnostics };
 }
 
-function analyzeFile(path, text, paths, warnings) {
+function analyzeFile(path, text, paths, warnings, { includeRoutes = true } = {}) {
   const { file, diagnostics } = parseSource(path, text);
   const imports = [];
   const symbols = new Set();
   const appRouters = new Set();
   const routerNames = new Set();
   const importedBindings = new Map();
+  const importedBindingNames = new Map();
   const calls = [];
 
   function visit(node) {
@@ -122,9 +123,18 @@ function analyzeFile(path, text, paths, warnings) {
           imports.push({ fromPath: path, toPath: target, specifier: moduleSpecifier, relationType: 'imports', confidence: 'high' });
           if (ts.isImportDeclaration(node) && node.importClause) {
             const bindings = node.importClause.namedBindings;
-            if (node.importClause.name) importedBindings.set(node.importClause.name.text, target);
-            if (bindings && ts.isNamedImports(bindings)) bindings.elements.forEach((element) => importedBindings.set(element.name.text, target));
-            if (bindings && ts.isNamespaceImport(bindings)) importedBindings.set(bindings.name.text, target);
+            if (node.importClause.name) {
+              importedBindings.set(node.importClause.name.text, target);
+              importedBindingNames.set(node.importClause.name.text, 'default');
+            }
+            if (bindings && ts.isNamedImports(bindings)) bindings.elements.forEach((element) => {
+              importedBindings.set(element.name.text, target);
+              importedBindingNames.set(element.name.text, element.propertyName?.text || element.name.text);
+            });
+            if (bindings && ts.isNamespaceImport(bindings)) {
+              importedBindings.set(bindings.name.text, target);
+              importedBindingNames.set(bindings.name.text, '*');
+            }
           }
         }
       }
@@ -153,6 +163,7 @@ function analyzeFile(path, text, paths, warnings) {
   const ownedRouterName = (name) => name && (appRouters.has(name) || routerNames.has(name) || /(?:app|router|routes?)$/i.test(name));
 
   for (const call of calls) {
+    if (!includeRoutes) continue;
     const expression = call.expression;
     if (!ts.isPropertyAccessExpression(expression)) continue;
     const method = expression.name.text.toLowerCase();
@@ -162,7 +173,7 @@ function analyzeFile(path, text, paths, warnings) {
       let prefix = '/';
       if (args.length && (ts.isStringLiteralLike(args[0]) || ts.isNoSubstitutionTemplateLiteral(args[0]))) prefix = stableRoutePath(literalValue(args.shift()));
       else if (args.length && !ts.isIdentifier(args[0]) && !ts.isArrayLiteralExpression(args[0])) {
-        const laterRouter = args.slice(1).some((argument) => ts.isIdentifier(argument) && routerNames.has(argument.text));
+        const laterRouter = args.slice(1).some((argument) => ts.isIdentifier(argument) && (routerNames.has(argument.text) || importedBindings.has(argument.text)));
         if (laterRouter) {
           const line = file.getLineAndCharacterOfPosition(call.getStart(file)).line + 1;
           warnings.push(`${path}:${line}: dynamic Express mount path could not be resolved.`);
@@ -170,7 +181,15 @@ function analyzeFile(path, text, paths, warnings) {
         }
       }
       for (const target of args) {
-        if (ts.isIdentifier(target) && routerNames.has(target.text)) mounts.push({ parentName: object.text, routerName: target.text, prefix });
+        if (ts.isIdentifier(target) && (routerNames.has(target.text) || importedBindings.has(target.text))) {
+          mounts.push({
+            parentName: object.text,
+            parentPath: path,
+            routerName: importedBindingNames.get(target.text) || target.text,
+            routerFilePath: importedBindings.get(target.text) || path,
+            prefix,
+          });
+        }
       }
       continue;
     }
@@ -217,40 +236,51 @@ function analyzeFile(path, text, paths, warnings) {
     if (targetName && localSymbols.has(targetName)) dependencies.push({ fromPath: path, toPath: path, specifier: null, relationType: 'calls_function', symbol: targetName, confidence: 'medium' });
     else if (targetName && importsBySymbol.has(targetName)) dependencies.push({ fromPath: path, toPath: importsBySymbol.get(targetName), specifier: null, relationType: 'calls_function', symbol: targetName, confidence: 'medium' });
   }
-  return { path, text, file, diagnostics, symbols: [...symbols].slice(0, 200), imports, dependencies, routes, mounts, routerNames: [...routerNames], appRouters: [...appRouters], importedBindings };
+  return { path, text, file, diagnostics, symbols: [...symbols].slice(0, 200), imports, dependencies, routes, mounts, routerNames: [...routerNames], appRouters: [...appRouters], importedBindings, importedBindingNames };
 }
 
 function resolveMountedRoutes(parsedFiles, warnings) {
   const mountsByRouter = new Map();
   const directRoutes = new Map();
   const appNames = new Set();
+  const filesByPath = new Map(parsedFiles.map((file) => [file.path, file]));
+  const routerKey = (path, name) => `${path}::${name}`;
   for (const file of parsedFiles) {
-    file.appRouters.forEach((name) => appNames.add(name));
+    file.appRouters.forEach((name) => appNames.add(routerKey(file.path, name)));
     for (const route of file.routes) {
-      const key = `${file.path}::${route.routerName}`;
+      const key = routerKey(file.path, route.routerName);
       if (!directRoutes.has(key)) directRoutes.set(key, []);
       directRoutes.get(key).push({ ...route, routeFile: file.path });
     }
     for (const mount of file.mounts) {
-      if (!mountsByRouter.has(mount.routerName)) mountsByRouter.set(mount.routerName, []);
-      mountsByRouter.get(mount.routerName).push({ ...mount, filePath: file.path });
+      const targetFile = filesByPath.get(mount.routerFilePath);
+      let targetRouterName = mount.routerName;
+      if (targetFile && (targetRouterName === 'default' || targetRouterName === '*') && targetFile.routerNames.length === 1) {
+        targetRouterName = targetFile.routerNames[0];
+      }
+      if (!targetFile || !targetFile.routerNames.includes(targetRouterName)) continue;
+
+      mount.routerName = targetRouterName;
+      const targetKey = routerKey(targetFile.path, targetRouterName);
+      const parentKey = routerKey(mount.parentPath, mount.parentName);
+      if (!mountsByRouter.has(targetKey)) mountsByRouter.set(targetKey, []);
+      mountsByRouter.get(targetKey).push({ ...mount, parentKey, filePath: file.path });
     }
   }
 
   const endpoints = [];
-  function appPrefixes(routerName, visited = new Set()) {
-    if (appNames.has(routerName)) return [{ prefixes: [], appRouter: routerName }];
-    if (visited.has(routerName)) return [];
-    const nextVisited = new Set(visited).add(routerName);
-    const edges = mountsByRouter.get(routerName) || [];
-    return edges.flatMap((edge) => appPrefixes(edge.parentName, nextVisited).map((result) => ({
+  function appPrefixes(routerIdentity, visited = new Set()) {
+    if (appNames.has(routerIdentity)) return [{ prefixes: [], appRouter: routerIdentity }];
+    if (visited.has(routerIdentity)) return [];
+    const nextVisited = new Set(visited).add(routerIdentity);
+    const edges = mountsByRouter.get(routerIdentity) || [];
+    return edges.flatMap((edge) => appPrefixes(edge.parentKey, nextVisited).map((result) => ({
       ...result,
       prefixes: [...result.prefixes, edge.prefix],
     })));
   }
-  for (const [key, routes] of directRoutes) {
-    const [, routerName] = key.split('::');
-    const mountPaths = appPrefixes(routerName);
+  for (const [routerIdentity, routes] of directRoutes) {
+    const mountPaths = appPrefixes(routerIdentity);
     for (const route of routes) {
       for (const mountPath of mountPaths) {
         const dynamicPrefix = mountPath.prefixes.some((prefix) => prefix === null);
@@ -366,7 +396,7 @@ export function analyzeRepositoryFiles(files, { sourceFileCount = files.size, tr
       continue;
     }
     if (!sourceExtensions.test(path)) continue;
-    const parsed = analyzeFile(path, entry.text, new Set(files.keys()), warnings);
+    const parsed = analyzeFile(path, entry.text, new Set(files.keys()), warnings, { includeRoutes: sourceKind(path) !== 'test' });
     parsedFiles.push(parsed);
     if (parsed.diagnostics.length) warnings.push(...parsed.diagnostics.slice(0, 3).map((diagnostic) => `${path}: ${diagnostic}`));
     sourceFileRecords.push({ path, blobSha: entry.sha, language: languageFor(path), kind: sourceKind(path), symbols: parsed.symbols, parseDiagnostics: parsed.diagnostics });
@@ -412,3 +442,4 @@ export function analyzeRepositoryFiles(files, { sourceFileCount = files.size, tr
   };
   return { project, summary, warnings: [...new Set(warnings)].slice(0, 200), sourceFiles: sourceFileRecords, endpoints, dependencies, testFiles, mappings };
 }
+
