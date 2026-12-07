@@ -30,6 +30,7 @@ function publicAnalysis(analysis, endpoints, sourceFiles, dependencies, testFile
       id: String(endpoint._id), method: endpoint.method, path: endpoint.path, routeFile: endpoint.routeFile,
       line: endpoint.line, routerName: endpoint.routerName, middlewareNames: endpoint.middlewareNames,
       handlerNames: endpoint.handlerNames, controllerFiles: endpoint.controllerFiles,
+      controllerLocations: endpoint.controllerLocations || [],
       confidence: endpoint.confidence, unsupportedReasons: endpoint.unsupportedReasons,
       tests: mappings.filter((mapping) => String(mapping.endpointId) === String(endpoint._id)).map((mapping) => ({ file: mapping.testFilePath, evidence: mapping.evidence, confidence: mapping.confidence })),
     })),
@@ -69,6 +70,7 @@ export async function createRepositoryAnalysis(req, res) {
       ...scope, method: endpoint.method, path: endpoint.path || '(dynamic)', routeFile: endpoint.routeFile,
       line: endpoint.line, routerName: endpoint.routerName, middlewareNames: endpoint.middlewareNames,
       handlerNames: endpoint.handlerNames, controllerFiles: endpoint.controllerFiles,
+      controllerLocations: endpoint.controllerLocations || [],
       confidence: endpoint.confidence, unsupportedReasons: endpoint.unsupportedReasons,
     })));
     const sourceFiles = result.sourceFiles.length ? await SourceFile.insertMany(result.sourceFiles.map((file) => ({ ...scope, ...file }))) : [];
@@ -118,3 +120,4 @@ export async function getRepositoryAnalysis(req, res) {
   if (!analysis || !['completed', 'partial'].includes(analysis.status)) throw new HttpError(404, 'ANALYSIS_NOT_FOUND', 'The analysis was not found.');
   return res.json({ data: { analysis: await getFullAnalysis(analysis) } });
 }
+
